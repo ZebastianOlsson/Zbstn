@@ -2,6 +2,45 @@
 
 Tidrapportering, fakturering och kostnader för ett enmansbolag – https://zebastianolsson.github.io/Zbstn/
 
-- Webbapp som publiceras med GitHub Pages från `main`.
+Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Tid, Import, Fakturor, Kunder och Inställningar.
+
+- Webbapp av vanliga ES-moduler, utan ramverk och utan byggsteg. Publiceras med GitHub Pages från `main`.
 - Inloggning och data: Supabase. Riktiga kunder, priser, timmar och fakturor finns bara där, aldrig i repot.
 - Grafisk profil: `BRAND.md` och `css/tokens.css`.
+
+## Databasen
+
+Datan finns bara i Supabase. Sätt upp databasen så här:
+
+1. Öppna SQL Editor i Supabase-projektet och kör `supabase/01_grund.sql` (New query, klistra in hela filen, Run).
+2. Kör sedan `supabase/02_fakturering.sql` på samma sätt.
+3. Skapa kontot under Authentication → Users → Add user.
+4. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
+
+Att tänka på när skripten körs:
+
+- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`.
+- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql` bort. Kör därför alltid `02_fakturering.sql` igen efter varje körning av `01_grund.sql`.
+- Båda skripten tål att köras om på live-data. De skapar bara det som saknas, ersätter funktioner, regler och behörigheter, och tar aldrig bort data.
+- `02_fakturering.sql` skapar också den privata Storage-fickan `fakturor` där fakturornas PDF:er sparas.
+- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`03_…sql` och så vidare), inte i de befintliga.
+
+## Före första riktiga fakturan
+
+Låt bokföraren granska fakturans innehåll (uppgifter, momstext, betalningsvillkor och specifikation) innan den första riktiga fakturan utfärdas.
+
+## Säkerhetskopia
+
+All data finns bara i Supabase. Säkerhetskopian laddas ned under Inställningar, och appen påminner när det var länge sedan.
+
+## Tester
+
+```bash
+npm install
+npm test          # kärnlogik och användargränssnitt (Node och Playwright)
+npm run test:db   # databastester
+```
+
+- `npm test` kör `node --test` på `tests/core` och `tests/ui`. Gränssnittstesterna startar appen i en riktig webbläsare (Playwright, installerat globalt) mot en påhittad Supabase.
+- `npm run test:db` kräver en lokal Postgres 16. Skriptet `tests/db/run.sh` startar tjänsten, skapar rollen `zbstn_test` med lösenordet `zbstn_test` om den saknas och kör testerna mot den. Rollen och lösenordet är bara lokala testvärden. Varje testfil får en färsk databas med en Supabase-stub (`tests/db/supabase-stub.sql`) och alla filer i `supabase/` körda två gånger.
+- Tester använder bara påhittade uppgifter, som `Kund AB` och `Exempelbolaget AB`.
