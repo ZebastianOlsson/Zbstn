@@ -1,0 +1,129 @@
+// Start, inloggningsspärr, hash-routing och navigering.
+import { createApi } from './api.js';
+import { todayIso } from './core/format.js';
+import { h, lockup, showError, errorText } from './ui.js';
+import * as login from './views/login.js';
+
+const START = '#/tid';
+
+/**
+ * Sidorna. Nyckeln är sökvägen i adressen efter '#', där ':namn' är en parameter (t.ex. '/fakturor/:id').
+ * Värdet laddar en modul med `export async function render(el, ctx)`.
+ * Vyerna läggs till här av de uppgifter som skapar dem.
+ */
+export const routes = {};
+
+const NAV = [
+  { hash: '#/tid', label: 'Tid' },
+  { hash: '#/tid/import', label: 'Import' },
+  { hash: '#/kunder', label: 'Kunder' },
+  { hash: '#/installningar', label: 'Inställningar' },
+];
+
+/** '#/fakturor/12?status=issued' → { path: '/fakturor/12', query: { status: 'issued' } } */
+function parseHash(hash) {
+  const raw = hash.replace(/^#/, '');
+  const [path, search = ''] = raw.split('?');
+  return { path: path || '/', query: Object.fromEntries(new URLSearchParams(search)) };
+}
+
+function matchRoute(path) {
+  if (routes[path]) return { load: routes[path], params: {} };
+  const parts = path.split('/');
+  for (const [pattern, load] of Object.entries(routes)) {
+    const keys = pattern.split('/');
+    if (keys.length !== parts.length || !keys.some((k) => k.startsWith(':'))) continue;
+    const params = {};
+    const ok = keys.every((k, i) => {
+      if (k.startsWith(':')) {
+        params[k.slice(1)] = decodeURIComponent(parts[i]);
+        return parts[i] !== '';
+      }
+      return k === parts[i];
+    });
+    if (ok) return { load, params };
+  }
+  return null;
+}
+
+/** Navigeringslänken som hör till sökvägen: den längsta som är lika med eller ligger ovanför den. */
+function activeNavHash(path) {
+  return NAV.map((item) => item.hash)
+    .filter((hash) => {
+      const navPath = hash.slice(1);
+      return path === navPath || path.startsWith(`${navPath}/`);
+    })
+    .sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+function start() {
+  const root = document.getElementById('app');
+  const config = window.ZB_CONFIG;
+  const api = createApi({ url: config.supabaseUrl, key: config.supabasePublishableKey });
+  let layout = null;
+  let renderCount = 0;
+
+  function navigate(hash) {
+    if (location.hash === hash) render();
+    else location.hash = hash;
+  }
+
+  function buildLayout() {
+    const logout = h('button', { type: 'button', class: 'zb-nav__logout', onclick: () => api.signOut() }, 'Logga ut');
+    const links = NAV.map((item) => h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label)));
+    const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' });
+    const nav = h('nav', { class: 'zb-nav zb-on-green', 'aria-label': 'Huvudmeny' },
+      h('a', { href: START, class: 'zb-nav__brand' }, lockup()),
+      h('ul', { class: 'zb-nav__links' }, links),
+      logout);
+    root.replaceChildren(h('div', { class: 'zb-app' }, nav, main));
+    return { nav, main };
+  }
+
+  function markActive(path) {
+    const active = activeNavHash(path);
+    for (const link of layout.nav.querySelectorAll('.zb-nav__link')) {
+      if (link.getAttribute('href') === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+  }
+
+  async function render() {
+    const current = ++renderCount;
+    if (!api.session()) {
+      layout = null;
+      await login.render(root, { api, onSignedIn: () => render() });
+      return;
+    }
+    const { path, query } = parseHash(location.hash);
+    if (path === '/') {
+      location.replace(START); // hashchange ritar om
+      return;
+    }
+    layout ??= buildLayout();
+    markActive(path);
+
+    const { main } = layout;
+    const route = matchRoute(path);
+    const el = h('div', { class: 'zb-view' });
+    main.replaceChildren(el);
+    if (!route) {
+      el.append(h('h1', { class: 'zb-h2' }, 'Sidan finns inte.'));
+      return;
+    }
+    try {
+      const view = await route.load();
+      if (current !== renderCount) return;
+      const ctx = { api, navigate, params: { ...query, ...route.params }, today: todayIso() };
+      await view.render(el, ctx);
+    } catch (err) {
+      if (current === renderCount) showError(el, errorText(err));
+    }
+  }
+
+  api.onSignedOut(() => render());
+  window.addEventListener('hashchange', () => render());
+  render();
+}
+
+start();

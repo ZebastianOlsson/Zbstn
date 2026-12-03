@@ -1,0 +1,204 @@
+/*
+ * Zbstn – appens layout. Färger och typsnitt kommer från tokens.css (BRAND.md).
+ * Profilen saknar felfärg, så den enda egna färgen är --zb-danger.
+ */
+
+:root {
+  --zb-danger: #A23B2A; /* dämpad rost, för fel */
+  --zb-nav-width: 240px;
+  --zb-nav-height: 64px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body { margin: 0; min-height: 100vh; }
+
+h1, h2, h3 { margin: 0 0 0.5em; }
+p { margin: 0 0 1em; }
+
+a { color: var(--zb-green); }
+
+/* ---------- Ram: navigering och innehåll ---------- */
+
+.zb-app { min-height: 100vh; }
+
+.zb-nav {
+  position: fixed;
+  z-index: 10;
+  background: var(--zb-green);
+  color: var(--zb-on-green);
+  display: flex;
+}
+
+.zb-nav__brand { text-decoration: none; display: inline-flex; }
+.zb-nav__brand .zb-lockup { --size: 36px; }
+.zb-nav__brand:focus-visible,
+.zb-nav__link:focus-visible,
+.zb-nav__logout:focus-visible {
+  outline: 2px solid var(--zb-yellow);
+  outline-offset: 2px;
+}
+
+.zb-nav__links { list-style: none; margin: 0; padding: 0; display: flex; }
+
+.zb-nav__link,
+.zb-nav__logout {
+  display: block;
+  font-family: var(--zb-font-body);
+  font-weight: 500;
+  font-size: var(--zb-size-small);
+  line-height: 1.2;
+  color: var(--zb-on-green-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.zb-nav__link:hover,
+.zb-nav__logout:hover { color: var(--zb-on-green); }
+
+.zb-nav__link[aria-current="page"] {
+  color: var(--zb-on-green);
+  font-weight: 600;
+}
+
+.zb-main {
+  padding: 2rem;
+  max-width: 1100px;
+}
+.zb-main:focus { outline: none; }
+
+/* Dator: listen till vänster */
+@media (min-width: 900px) {
+  .zb-nav {
+    inset: 0 auto 0 0;
+    width: var(--zb-nav-width);
+    flex-direction: column;
+    padding: 1.75rem 0 1.25rem;
+  }
+  .zb-nav__brand { margin: 0 1.5rem 2rem; }
+  .zb-nav__links { flex-direction: column; }
+  .zb-nav__link,
+  .zb-nav__logout {
+    padding: 0.7rem 1.5rem;
+    border-left: 3px solid transparent;
+    text-align: left;
+  }
+  .zb-nav__link[aria-current="page"] { border-left-color: var(--zb-yellow); }
+  .zb-nav__logout { margin-top: auto; }
+  .zb-main { margin-left: var(--zb-nav-width); padding: 2.5rem 3rem; }
+}
+
+/* Mobil: listen längst ned */
+@media (max-width: 899.98px) {
+  .zb-nav {
+    inset: auto 0 0 0;
+    height: var(--zb-nav-height);
+    align-items: stretch;
+    overflow-x: auto;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .zb-nav__brand { align-items: center; padding: 0 0.75rem; }
+  .zb-nav__brand .zb-lockup { --size: 30px; }
+  .zb-nav__brand .zb-wordmark { display: none; }
+  .zb-nav__links { flex: 1; }
+  .zb-nav__links li { flex: 1; display: flex; }
+  .zb-nav__link,
+  .zb-nav__logout {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 0.6rem;
+    font-size: var(--zb-size-label);
+    border-top: 3px solid transparent;
+    border-bottom: 3px solid transparent;
+  }
+  .zb-nav__link[aria-current="page"] { border-top-color: var(--zb-yellow); }
+  .zb-main { padding: 1.25rem 1rem calc(var(--zb-nav-height) + 1.5rem); }
+}
+
+/* ---------- Inloggning ---------- */
+
+.zb-login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+}
+
+.zb-login__card {
+  width: 100%;
+  max-width: 400px;
+  padding: 2.5rem 2rem 2rem;
+}
+
+.zb-login__card .zb-lockup { margin-bottom: 2rem; }
+
+/* ---------- Formulär ---------- */
+
+.zb-form { display: grid; gap: 1.1rem; }
+
+.zb-field { display: grid; gap: 0.35rem; }
+
+.zb-field label {
+  font-family: var(--zb-font-body);
+  font-weight: 600;
+  font-size: var(--zb-size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--zb-text-muted);
+}
+
+.zb-field input,
+.zb-field select,
+.zb-field textarea {
+  font: inherit;
+  font-size: var(--zb-size-body);
+  color: var(--zb-text);
+  background: var(--zb-white);
+  border: 1px solid var(--zb-border);
+  border-radius: 6px;
+  padding: 0.6em 0.75em;
+  width: 100%;
+}
+
+.zb-field input:focus-visible,
+.zb-field select:focus-visible,
+.zb-field textarea:focus-visible {
+  outline: 2px solid var(--zb-green);
+  outline-offset: 1px;
+  border-color: var(--zb-green);
+}
+
+.zb-form__actions { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+
+.zb-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* ---------- Fel och bekräftelse ---------- */
+
+.zb-error {
+  border: 1px solid var(--zb-danger);
+  border-left-width: 4px;
+  border-radius: 6px;
+  background: var(--zb-card);
+  color: var(--zb-danger);
+  font-size: var(--zb-size-small);
+  font-weight: 500;
+  padding: 0.75em 1em;
+}
+
+.zb-dialog {
+  border: 1px solid var(--zb-border);
+  border-radius: 8px;
+  background: var(--zb-card);
+  color: var(--zb-text);
+  padding: 1.5rem;
+  max-width: min(420px, calc(100vw - 2rem));
+}
+
+.zb-dialog::backdrop { background: var(--zb-ink); opacity: 0.4; }
+
+.zb-dialog__actions { display: flex; justify-content: flex-end; gap: 0.75rem; margin: 0; }

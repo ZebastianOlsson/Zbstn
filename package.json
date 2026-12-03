@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "TZ=Europe/Stockholm node --test \"tests/core/**/*.test.js\"",
+    "test": "TZ=Europe/Stockholm node --test \"tests/core/**/*.test.js\" \"tests/ui/**/*.test.js\"",
     "test:core": "TZ=Europe/Stockholm node --test \"tests/core/**/*.test.js\"",
     "test:db": "bash tests/db/run.sh"
   },
