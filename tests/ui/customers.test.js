@@ -181,8 +181,9 @@ test('sparande av en rad tappar inte osparad text i andra rader', async (t) => {
   const app = await open(t, {
     customers: [CUSTOMER, other],
     projects: [LOPANDE, { ...LOPANDE, id: 12, customer_id: 2 }],
-    patch: () => ({ json: [{ ...other, hourly_rate_ore: 140000 }] }),
-    projectPatch: () => ({ json: [{ ...LOPANDE, name: 'Löpande 2' }] }),
+    // Servern svarar med ett annat värde än det som skrevs, så att ett färdigt sparande går att se.
+    patch: () => ({ json: [{ ...other, hourly_rate_ore: 145000 }] }),
+    projectPatch: () => ({ json: [{ ...LOPANDE, id: 12, customer_id: 2, name: 'Löpande 2' }] }),
   });
   const { page } = app;
   const cardA = page.getByRole('region', { name: 'Kund AB', exact: true });
@@ -192,10 +193,12 @@ test('sparande av en rad tappar inte osparad text i andra rader', async (t) => {
   // Spara en annan kund och ett annat projekt.
   await cardB.getByLabel('Timpris (kr)').first().fill('1 400');
   await cardB.getByRole('button', { name: 'Spara' }).first().click();
-  await waitUntil(() => writes(app).length === 1);
-  await cardB.getByLabel('Projekt', { exact: true }).fill('Löpande 2');
+  // Väntar tills svaret är använt (fältet visar värdet från servern), inte bara tills anropet gått iväg.
+  await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === '1 450'));
+  await cardB.getByLabel('Projekt', { exact: true }).fill('Skrivet projekt');
   await cardB.getByRole('button', { name: 'Spara' }).nth(1).click();
-  await waitUntil(() => writes(app).length === 2);
+  await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'Löpande 2'));
+  assert.equal(writes(app).length, 2);
   assert.equal(await cardA.getByLabel('Namn').first().inputValue(), 'Halvskrivet namn');
   assert.equal(await cardA.getByLabel('Projekt', { exact: true }).inputValue(), 'Halvskrivet projekt');
   assert.deepEqual(app.errors, []);
