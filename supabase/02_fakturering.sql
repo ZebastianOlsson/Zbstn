@@ -7,7 +7,9 @@
 -- regler och behörigheter, och tar aldrig bort data.
 --
 -- Appen kan bara läsa fakturatabellerna och tidposternas fakturakoppling. Alla ändringar görs
--- av funktionerna nedan, som körs med egen behörighet och själva kontrollerar ägaren.
+-- av funktionerna nedan, som körs med egen behörighet och själva kontrollerar ägaren. Triggers
+-- fryser utfärdade fakturor och deras tid. Filen skapar också den privata lagringsfickan
+-- fakturor för PDF:erna.
 
 -- ---------------------------------------------------------------------------
 -- Nya kolumner på befintliga tabeller
@@ -298,22 +300,26 @@ $$;
 -- Före ändring av en tidpost på ett utkast: flyttas datumet utanför utkastets period, eller hör
 -- projektet till en annan kund, lämnar tidposten utkastet. Tidposter på utfärdade fakturor rörs
 -- inte här. Appens UPDATE nämner aldrig invoice_id; kolumnrättigheter gäller satsen, inte
--- ändringar som triggern gör.
+-- ändringar som triggern gör. Fakturan läses "for share", så att en samtidig update_draft eller
+-- issue_invoice antingen ser ändringen eller väntar på den. Låset kräver egen behörighet.
 create or replace function public.time_entries_leave_draft() returns trigger
 language plpgsql
+security definer
 set search_path = public, pg_temp
 as $$
+declare
+  v_inv public.invoices;
 begin
-  if new.invoice_id is not null and exists (
-    select 1
-    from public.invoices i
-    where i.id = new.invoice_id
-      and i.owner_id = new.owner_id
-      and i.status = 'draft'
-      and (
-        new.date not between i.period_from and i.period_to
-        or not exists (select 1 from public.projects p where p.id = new.project_id and p.customer_id = i.customer_id)
-      )
+  if new.invoice_id is null then
+    return new;
+  end if;
+  select i.* into v_inv
+  from public.invoices i
+  where i.id = new.invoice_id and i.owner_id = new.owner_id
+  for share;
+  if found and v_inv.status = 'draft' and (
+    new.date not between v_inv.period_from and v_inv.period_to
+    or not exists (select 1 from public.projects p where p.id = new.project_id and p.customer_id = v_inv.customer_id)
   ) then
     new.invoice_id := null;
   end if;
@@ -707,4 +713,652 @@ grant execute on function
   public.set_draft_entries(bigint, bigint[], bigint[]),
   public.update_draft(bigint, date, date, bool, text),
   public.delete_draft(bigint)
+to authenticated;
+
+-- ===========================================================================
+-- Del 2: utfärda, betala och kreditera
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- Interna funktioner. Appen kan inte anropa dem.
+-- ---------------------------------------------------------------------------
+
+-- Saknas, är tom eller består bara av blanksteg.
+create or replace function public.zb_blank(p_text text) returns bool
+language sql
+immutable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(p_text, '') !~ '\S'
+$$;
+
+-- Saknade uppgifter i en bestämd ordning. Utan kund (kreditfakturor) kontrolleras bara bolaget.
+-- Saknas inställningsraden räknas alla bolagets uppgifter som saknade.
+create or replace function public.zb_readiness(p_owner uuid, p_customer_id bigint) returns text[]
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  s public.company_settings;
+  c public.customers;
+  v_customer bool := p_customer_id is not null;
+begin
+  select * into s from public.company_settings where owner_id = p_owner;
+  if v_customer then
+    select * into c from public.customers where id = p_customer_id and owner_id = p_owner;
+  end if;
+  return array_remove(array[
+    case when public.zb_blank(s.name) then 'bolagets namn' end,
+    case when public.zb_blank(s.org_number) then 'organisationsnummer' end,
+    case when public.zb_blank(s.vat_number) then 'momsregistreringsnummer' end,
+    case when public.zb_blank(s.address) then 'bolagets adress' end,
+    case when public.zb_blank(s.seat) then 'säte' end,
+    case when not coalesce(s.f_tax_approved, false) then 'F-skatt' end,
+    -- Clearing och konto, bankgiro, eller IBAN och BIC.
+    case when (public.zb_blank(s.clearing_number) or public.zb_blank(s.account_number))
+          and public.zb_blank(s.bankgiro)
+          and (public.zb_blank(s.iban) or public.zb_blank(s.bic))
+         then 'betalningsuppgifter' end,
+    case when v_customer and public.zb_blank(c.name) then 'kundens namn' end,
+    case when v_customer and public.zb_blank(c.address) then 'kundens adress' end
+  ], null);
+end
+$$;
+
+create or replace function public.zb_require_ready(p_owner uuid, p_customer_id bigint) returns void
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_missing text[] := public.zb_readiness(p_owner, p_customer_id);
+begin
+  if cardinality(v_missing) > 0 then
+    raise exception using errcode = 'ZB400',
+      message = 'Fyll i följande innan fakturan kan utfärdas: ' || array_to_string(v_missing, ', ') || '.';
+  end if;
+end
+$$;
+
+-- Fakturadatumet krävs och får inte vara före det senaste bland ägarens numrerade fakturor
+-- (kreditfakturor ingår). Anroparen håller låset på inställningsraden, så ingen annan numrerar
+-- under tiden.
+create or replace function public.zb_check_invoice_date(p_owner uuid, p_date date) returns void
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_latest date;
+begin
+  if p_date is null then
+    raise exception using errcode = 'ZB400', message = 'Ange fakturadatum.';
+  end if;
+  select max(i.invoice_date) into v_latest
+  from public.invoices i
+  where i.owner_id = p_owner and i.number is not null;
+  if p_date < v_latest then
+    raise exception using errcode = 'ZB400',
+      message = format('Fakturadatumet kan inte vara före %s, som är datumet på den senaste fakturan.',
+                       to_char(v_latest, 'YYYY-MM-DD'));
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Skydd för utfärdade fakturor. Gäller alla, även funktionerna i den här filen och databasens
+-- ägare; funktionerna håller sig inom det som är tillåtet.
+-- ---------------------------------------------------------------------------
+
+-- Ett utkast får ändras fritt. På en utfärdad eller betald faktura får bara status (issued ↔ paid,
+-- med betaldatum precis när den är betald), refunded_date (bara på en kreditfaktura vars original
+-- är betalt) och pdf_path (null → värde) ändras. En krediterad faktura och en kreditfaktura byter
+-- aldrig betalstatus. Den kan inte tas bort.
+create or replace function public.invoices_block_issued() returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_free constant text[] := array['status', 'paid_date', 'refunded_date', 'pdf_path', 'updated_at'];
+begin
+  if old.status = 'draft' then
+    if tg_op = 'DELETE' then
+      return old;
+    end if;
+    return new;
+  end if;
+  if tg_op = 'DELETE' then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är utfärdad och kan inte ändras.';
+  end if;
+  if to_jsonb(new) - v_free <> to_jsonb(old) - v_free
+    or new.status not in ('issued', 'paid')
+    or (new.status = 'paid') <> (new.paid_date is not null)
+    or (new.credits_invoice_id is not null and new.status <> 'issued')
+    or (old.pdf_path is not null and new.pdf_path is distinct from old.pdf_path)
+    or (new.refunded_date is distinct from old.refunded_date and not exists (
+          select 1 from public.invoices o where o.id = new.credits_invoice_id and o.status = 'paid'))
+    or ((new.status, new.paid_date) is distinct from (old.status, old.paid_date) and exists (
+          select 1 from public.invoices c where c.credits_invoice_id = old.id))
+  then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är utfärdad och kan inte ändras.';
+  end if;
+  return new;
+end
+$$;
+
+-- Rader och specifikation på en faktura som inte är ett utkast kan inte läggas till, ändras eller
+-- tas bort. När ett utkast tas bort finns fakturaraden inte längre, så raderna följer med i kedja.
+create or replace function public.invoice_parts_block_issued() returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if exists (
+    select 1 from public.invoices i
+    where i.id in (old.invoice_id, new.invoice_id) and i.status <> 'draft'
+  ) then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är utfärdad och kan inte ändras.';
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end
+$$;
+
+-- En tidpost på en utfärdad eller betald faktura kan inte ändras eller tas bort. Enda undantaget
+-- är att bara invoice_id sätts till null när en utfärdad kreditfaktura krediterar fakturan
+-- (credit_invoice skapar därför kreditfakturan innan tiden frigörs). Tid kan inte heller läggas
+-- på en faktura som inte är ett utkast.
+create or replace function public.time_entries_block_invoiced() returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_keep constant text[] := array['invoice_id', 'updated_at'];
+  v_inv public.invoices;
+  v_release bool := false;
+begin
+  if tg_op <> 'INSERT' and old.invoice_id is not null then
+    select i.* into v_inv from public.invoices i where i.id = old.invoice_id;
+    if found and v_inv.status <> 'draft' then
+      if tg_op = 'UPDATE' then
+        v_release := new.invoice_id is null
+          and to_jsonb(new) - v_keep = to_jsonb(old) - v_keep
+          and exists (
+            select 1 from public.invoices c
+            where c.credits_invoice_id = v_inv.id and c.status <> 'draft'
+          );
+      end if;
+      if not v_release then
+        raise exception using errcode = 'ZB400',
+          message = format('Tidposten ligger på faktura %s och kan inte ändras.', v_inv.number);
+      end if;
+    end if;
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  if new.invoice_id is not null
+    and (tg_op = 'INSERT' or new.invoice_id is distinct from old.invoice_id)
+    and exists (select 1 from public.invoices i where i.id = new.invoice_id and i.status <> 'draft')
+  then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är utfärdad och kan inte ändras.';
+  end if;
+  return new;
+end
+$$;
+
+-- Namnen gör att skyddet körs före de andra before-triggrarna (de körs i namnordning), så att
+-- en låst tidpost alltid ger meddelandet om fakturan.
+drop trigger if exists invoices_block_issued on public.invoices;
+create trigger invoices_block_issued before update or delete on public.invoices
+  for each row execute function public.invoices_block_issued();
+
+drop trigger if exists invoice_lines_block_issued on public.invoice_lines;
+create trigger invoice_lines_block_issued before insert or update or delete on public.invoice_lines
+  for each row execute function public.invoice_parts_block_issued();
+
+drop trigger if exists invoice_specification_block_issued on public.invoice_specification;
+create trigger invoice_specification_block_issued before insert or update or delete on public.invoice_specification
+  for each row execute function public.invoice_parts_block_issued();
+
+drop trigger if exists time_entries_block_invoiced on public.time_entries;
+create trigger time_entries_block_invoiced before insert or update or delete on public.time_entries
+  for each row execute function public.time_entries_block_invoiced();
+
+-- ---------------------------------------------------------------------------
+-- Utfärda, betala och kreditera (RPC). Varje fråga filtrerar på den inloggades owner_id.
+-- ---------------------------------------------------------------------------
+
+-- Saknade uppgifter för en faktura, som appen visar innan ägaren utfärdar.
+create or replace function public.invoice_readiness(p_invoice_id bigint) returns text[]
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_inv public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+  select i.* into v_inv from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner;
+  if not found then
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+  return public.zb_readiness(v_owner, case when v_inv.credits_invoice_id is null then v_inv.customer_id end);
+end
+$$;
+
+-- Utfärdar ett utkast och ger fakturanumret. Låset på inställningsraden gör att ägarens
+-- utfärdanden och krediteringar sker en i taget, så numren blir unika och utan hål.
+create or replace function public.issue_invoice(p_invoice_id bigint, p_invoice_date date, p_due_date date)
+returns bigint
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_number bigint;
+  v_inv public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+
+  -- 1. Inställningsraden. Saknas den stoppar steg 4, så numreringen körs aldrig utan rad.
+  select s.next_invoice_number into v_number
+  from public.company_settings s
+  where s.owner_id = v_owner
+  for update;
+
+  -- 2. Utkastet.
+  select i.* into v_inv
+  from public.invoices i
+  where i.id = p_invoice_id and i.owner_id = v_owner and i.status = 'draft'
+  for update;
+  if not found then
+    if exists (select 1 from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner) then
+      raise exception using errcode = 'ZB400', message = 'Fakturan är redan utfärdad.';
+    end if;
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+
+  -- Tidposterna låses och kontrolleras en sista gång: en samtidig ändring kan ha lämnat en post
+  -- utanför perioden eller hos en annan kund. Sådana lämnar utkastet.
+  perform 1
+  from public.time_entries t
+  where t.owner_id = v_owner and t.invoice_id = v_inv.id
+  order by t.id
+  for update;
+  update public.time_entries t
+  set invoice_id = null
+  where t.owner_id = v_owner
+    and t.invoice_id = v_inv.id
+    and (
+      t.date not between v_inv.period_from and v_inv.period_to
+      or not exists (select 1 from public.projects p where p.id = t.project_id and p.customer_id = v_inv.customer_id)
+    );
+
+  -- 3. Raderna och summorna en sista gång.
+  perform public.zb_rebuild_draft(v_inv.id);
+  if not exists (select 1 from public.invoice_lines l where l.invoice_id = v_inv.id and l.owner_id = v_owner) then
+    raise exception using errcode = 'ZB400', message = 'Fakturan har ingen tid.';
+  end if;
+
+  -- 4.–6. Uppgifter och datum.
+  perform public.zb_require_ready(v_owner, v_inv.customer_id);
+  perform public.zb_check_invoice_date(v_owner, p_invoice_date);
+  if p_due_date is null then
+    raise exception using errcode = 'ZB400', message = 'Ange förfallodatum.';
+  end if;
+  if p_due_date < p_invoice_date then
+    raise exception using errcode = 'ZB400', message = 'Förfallodatumet kan inte vara före fakturadatumet.';
+  end if;
+
+  -- 7. Numret, specifikationen (medan fakturan ännu är ett utkast) och sist själva fakturan.
+  update public.company_settings s
+  set next_invoice_number = v_number + 1
+  where s.owner_id = v_owner;
+
+  insert into public.invoice_specification (owner_id, invoice_id, time_entry_id, date, project_name, minutes, notes)
+  select v_owner, v_inv.id, t.id, t.date, p.name, t.minutes, t.notes
+  from public.time_entries t
+  join public.projects p on p.id = t.project_id
+  where t.owner_id = v_owner and t.invoice_id = v_inv.id
+  order by t.date, t.id;
+
+  update public.invoices i
+  set status = 'issued',
+      number = v_number,
+      invoice_date = p_invoice_date,
+      due_date = p_due_date,
+      issued_at = now(),
+      customer_snapshot = (
+        select jsonb_build_object(
+          'name', c.name,
+          'address', c.address,
+          'org_number', c.org_number,
+          'vat_number', c.vat_number,
+          'reference', c.reference
+        )
+        from public.customers c
+        where c.id = v_inv.customer_id and c.owner_id = v_owner
+      )
+  where i.id = v_inv.id and i.owner_id = v_owner;
+
+  return v_number;
+end
+$$;
+
+-- Kopplar den sparade PDF:en till en utfärdad faktura, en gång. Samma sökväg igen gör ingenting,
+-- så att ett nytt försök efter ett nätfel lyckas.
+create or replace function public.set_invoice_pdf(p_invoice_id bigint, p_path text) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_inv public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+  select i.* into v_inv from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner for update;
+  if not found then
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+  if v_inv.status = 'draft' then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är inte utfärdad.';
+  end if;
+  if v_inv.pdf_path is not null then
+    if v_inv.pdf_path is distinct from p_path then
+      raise exception using errcode = 'ZB400', message = 'PDF:en är redan sparad.';
+    end if;
+    return;
+  end if;
+  if public.zb_blank(p_path) then
+    raise exception using errcode = 'ZB400', message = 'Ange sökvägen till PDF:en.';
+  end if;
+  update public.invoices i set pdf_path = p_path where i.id = v_inv.id and i.owner_id = v_owner;
+end
+$$;
+
+create or replace function public.mark_paid(p_invoice_id bigint, p_paid_date date) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_inv public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+  select i.* into v_inv from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner for update;
+  if not found then
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+  if v_inv.credits_invoice_id is not null then
+    raise exception using errcode = 'ZB400', message = 'En kreditfaktura kan inte markeras betald.';
+  end if;
+  if exists (select 1 from public.invoices c where c.credits_invoice_id = v_inv.id and c.owner_id = v_owner) then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är krediterad.';
+  end if;
+  if v_inv.status = 'draft' then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är inte utfärdad.';
+  end if;
+  if v_inv.status = 'paid' then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är redan betald.';
+  end if;
+  if p_paid_date is null then
+    raise exception using errcode = 'ZB400', message = 'Ange betaldatum.';
+  end if;
+  update public.invoices i
+  set status = 'paid', paid_date = p_paid_date
+  where i.id = v_inv.id and i.owner_id = v_owner;
+end
+$$;
+
+-- Ångra betald. En krediterad faktura behåller sin status, så att återbetalningen inte tappar
+-- sitt original.
+create or replace function public.unmark_paid(p_invoice_id bigint) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_inv public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+  select i.* into v_inv from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner for update;
+  if not found then
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+  if exists (select 1 from public.invoices c where c.credits_invoice_id = v_inv.id and c.owner_id = v_owner) then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är krediterad.';
+  end if;
+  if v_inv.status <> 'paid' then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är inte betald.';
+  end if;
+  update public.invoices i
+  set status = 'issued', paid_date = null
+  where i.id = v_inv.id and i.owner_id = v_owner;
+end
+$$;
+
+-- Krediterar en utfärdad eller betald faktura för hela beloppet och ger kreditfakturans id.
+create or replace function public.credit_invoice(p_invoice_id bigint, p_invoice_date date) returns bigint
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_number bigint;
+  v_orig public.invoices;
+  v_id bigint;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+
+  -- Samma lås som issue_invoice: numren delas.
+  select s.next_invoice_number into v_number
+  from public.company_settings s
+  where s.owner_id = v_owner
+  for update;
+
+  select i.* into v_orig from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner for update;
+  if not found then
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+  if v_orig.credits_invoice_id is not null then
+    raise exception using errcode = 'ZB400', message = 'En kreditfaktura kan inte krediteras.';
+  end if;
+  if v_orig.status = 'draft' then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är inte utfärdad.';
+  end if;
+  if exists (select 1 from public.invoices c where c.credits_invoice_id = v_orig.id and c.owner_id = v_owner) then
+    raise exception using errcode = 'ZB400', message = 'Fakturan är redan krediterad.';
+  end if;
+  perform public.zb_require_ready(v_owner, null);
+  perform public.zb_check_invoice_date(v_owner, p_invoice_date);
+
+  -- Kreditfakturan skapas som utkast, så att raderna får läggas in, och utfärdas sedan.
+  insert into public.invoices (owner_id, customer_id, period_from, period_to, vat_rate_percent,
+                               credits_invoice_id, include_specification, customer_snapshot)
+  values (v_owner, v_orig.customer_id, v_orig.period_from, v_orig.period_to, v_orig.vat_rate_percent,
+          v_orig.id, false, v_orig.customer_snapshot)
+  returning id into v_id;
+
+  -- Samma rader i samma ordning med negativa minuter, så att beloppen blir exakta spegelbilder.
+  insert into public.invoice_lines (owner_id, invoice_id, project_id, description, minutes, hourly_rate_ore)
+  select v_owner, v_id, l.project_id, l.description, -l.minutes, l.hourly_rate_ore
+  from public.invoice_lines l
+  where l.invoice_id = v_orig.id and l.owner_id = v_owner
+  order by l.id;
+
+  update public.company_settings s
+  set next_invoice_number = v_number + 1
+  where s.owner_id = v_owner;
+
+  update public.invoices i
+  set status = 'issued',
+      number = v_number,
+      invoice_date = p_invoice_date,
+      due_date = null,
+      issued_at = now(),
+      amount_ex_vat_ore = t.ex_vat,
+      vat_ore = t.vat,
+      rounding_ore = t.rounding,
+      total_ore = t.total
+  from public.zb_totals(
+    (select coalesce(sum(l.amount_ore), 0) from public.invoice_lines l where l.invoice_id = v_id)::bigint,
+    v_orig.vat_rate_percent
+  ) t
+  where i.id = v_id and i.owner_id = v_owner;
+
+  -- Sist frigörs tiden. Skyddet tillåter det först nu, när kreditfakturan är utfärdad.
+  update public.time_entries t
+  set invoice_id = null
+  where t.owner_id = v_owner and t.invoice_id = v_orig.id;
+
+  return v_id;
+end
+$$;
+
+-- Låser en kreditfaktura vars original är betalt. Annars finns inget att återbetala.
+create or replace function public.zb_lock_refund(p_owner uuid, p_credit_id bigint) returns public.invoices
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_credit public.invoices;
+begin
+  select i.* into v_credit from public.invoices i where i.id = p_credit_id and i.owner_id = p_owner for update;
+  if not found then
+    raise exception using errcode = 'ZB400', message = 'Fakturan finns inte.';
+  end if;
+  if v_credit.credits_invoice_id is null or not exists (
+    select 1 from public.invoices o
+    where o.id = v_credit.credits_invoice_id and o.owner_id = p_owner and o.status = 'paid'
+  ) then
+    raise exception using errcode = 'ZB400', message = 'Det finns inget att återbetala.';
+  end if;
+  return v_credit;
+end
+$$;
+
+create or replace function public.mark_refunded(p_credit_id bigint, p_date date) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_credit public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+  select * into v_credit from public.zb_lock_refund(v_owner, p_credit_id);
+  if v_credit.refunded_date is not null then
+    raise exception using errcode = 'ZB400', message = 'Kreditfakturan är redan återbetald.';
+  end if;
+  if p_date is null then
+    raise exception using errcode = 'ZB400', message = 'Ange återbetalningsdatum.';
+  end if;
+  update public.invoices i set refunded_date = p_date where i.id = v_credit.id and i.owner_id = v_owner;
+end
+$$;
+
+create or replace function public.unmark_refunded(p_credit_id bigint) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+  v_credit public.invoices;
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+  select * into v_credit from public.zb_lock_refund(v_owner, p_credit_id);
+  if v_credit.refunded_date is null then
+    raise exception using errcode = 'ZB400', message = 'Kreditfakturan är inte återbetald.';
+  end if;
+  update public.invoices i set refunded_date = null where i.id = v_credit.id and i.owner_id = v_owner;
+end
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Lagringsfickan för fakturornas PDF:er. Privat; varje inloggad läser och lägger filer bara i
+-- sin egen mapp (<owner_id>/…). Det finns inga regler för att ändra eller ta bort, så en sparad
+-- PDF kan inte skrivas över.
+-- ---------------------------------------------------------------------------
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('fakturor', 'fakturor', false, 5242880, '{application/pdf}')
+on conflict (id) do nothing;
+
+drop policy if exists fakturor_select_own on storage.objects;
+create policy fakturor_select_own on storage.objects for select to authenticated
+  using (bucket_id = 'fakturor' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+drop policy if exists fakturor_insert_own on storage.objects;
+create policy fakturor_insert_own on storage.objects for insert to authenticated
+  with check (bucket_id = 'fakturor' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ---------------------------------------------------------------------------
+-- Behörigheter för del 2. anon får ingenting.
+-- ---------------------------------------------------------------------------
+
+revoke execute on function
+  public.zb_blank(text),
+  public.zb_readiness(uuid, bigint),
+  public.zb_require_ready(uuid, bigint),
+  public.zb_check_invoice_date(uuid, date),
+  public.zb_lock_refund(uuid, bigint),
+  public.invoices_block_issued(),
+  public.invoice_parts_block_issued(),
+  public.time_entries_block_invoiced(),
+  public.invoice_readiness(bigint),
+  public.issue_invoice(bigint, date, date),
+  public.set_invoice_pdf(bigint, text),
+  public.mark_paid(bigint, date),
+  public.unmark_paid(bigint),
+  public.credit_invoice(bigint, date),
+  public.mark_refunded(bigint, date),
+  public.unmark_refunded(bigint)
+from public, anon, authenticated;
+
+grant execute on function
+  public.invoice_readiness(bigint),
+  public.issue_invoice(bigint, date, date),
+  public.set_invoice_pdf(bigint, text),
+  public.mark_paid(bigint, date),
+  public.unmark_paid(bigint),
+  public.credit_invoice(bigint, date),
+  public.mark_refunded(bigint, date),
+  public.unmark_refunded(bigint)
 to authenticated;

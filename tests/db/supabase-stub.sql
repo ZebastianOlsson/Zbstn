@@ -60,3 +60,6 @@ end
 $$;
 
 grant usage on schema public, auth, storage to anon, authenticated;
+
+-- Som i Supabase: rollerna har tabellrättigheter på storage.objects, och reglerna (RLS) avgör.
+grant select, insert, update, delete on storage.objects to anon, authenticated;

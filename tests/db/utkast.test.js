@@ -342,11 +342,12 @@ test('utfärdad faktura: RPC:erna vägrar och tid och priser ändrar den inte', 
   await db.admin.query("update invoices set status = 'paid', paid_date = '2026-12-01' where id = $1", [id]);
   await assert.rejects(deleteDraft(A(), id), issuedError);
 
-  // Triggrarna rör bara utkast.
+  // Triggrarna rör bara utkast, och tiden på en utfärdad faktura är låst.
   await A().q('update projects set hourly_rate_ore = 150000 where id = $1', [lopId]);
   await A().q("update customers set name = 'Exempelbolaget AB' where id = $1", [customerId]);
-  await A().q('update time_entries set minutes = 300 where id = $1', [entries[0]]);
-  await A().q("update time_entries set date = '2026-12-01' where id = $1", [entries[1]]);
+  const locked = zb('Tidposten ligger på faktura 1 och kan inte ändras.');
+  await assert.rejects(A().q('update time_entries set minutes = 300 where id = $1', [entries[0]]), locked);
+  await assert.rejects(A().q("update time_entries set date = '2026-12-01' where id = $1", [entries[1]]), locked);
   const after = await draft(id);
   assert.deepEqual([after.lines, after.totals, after.entries], [before.lines, before.totals, before.entries]);
 });
@@ -471,6 +472,14 @@ test('invoice_list visar kund och kreditkopplingar', async () => {
       credited_by_id: null, credited_by_number: null, credits_number: '7', original_paid: true, total_ore: '0',
     },
   ]);
-  await db.admin.query("update invoices set status = 'issued', paid_date = null where id = $1", [id]);
-  assert.equal((await list())[1].original_paid, false);
+  // En kreditfaktura på ett obetalt original. (En krediterad faktura byter aldrig betalstatus.)
+  const second = await createDraft(A(), customerId, [entries[1]]);
+  await db.admin.query("update invoices set status = 'issued', number = 9 where id = $1", [second]);
+  await db.admin.query(
+    `insert into invoices (owner_id, customer_id, number, period_from, period_to, status, credits_invoice_id)
+     values ($1, $2, 10, '2026-11-01', '2026-11-30', 'issued', $3)`, [USER_A, customerId, second]);
+  const rows = await list();
+  assert.deepEqual(rows.map((r) => [r.is_credit_note, r.is_credited, r.original_paid]), [
+    [false, true, false], [true, false, true], [false, true, false], [true, false, false],
+  ]);
 });

@@ -99,3 +99,50 @@ test('02 första gången på en databas som bara har 01 och data', async () => {
     await old.drop();
   }
 });
+
+test('01 och 02 kan köras igen när fakturor är utfärdade och krediterade', async () => {
+  const fresh = await freshDb();
+  try {
+    const a = fresh.as(USER_A);
+    await a.q(`insert into company_settings (name, org_number, vat_number, address, seat, f_tax_approved, bankgiro)
+      values ('Exempelbolaget AB', '000000-0000', 'SE000000000001', 'Exempelgatan 1', 'Exempelstad', true, '000-0000')`);
+    const [c] = await a.q("insert into customers (name, hourly_rate_ore, address) values ('Kund AB', 100000, 'Kundvägen 2') returning id");
+    const [p] = await a.q('select id from projects where customer_id = $1', [c.id]);
+    const ids = [];
+    for (const date of ['2026-11-03', '2026-11-04']) {
+      const [e] = await a.q("insert into time_entries (date, project_id, minutes, notes) values ($1, $2, 60, '- Möte') returning id", [date, p.id]);
+      ids.push(e.id);
+    }
+    const issued = [];
+    for (const id of ids) {
+      const [d] = await a.q("select public.create_draft($1, '2026-11-01'::date, '2026-11-30'::date, array[$2]::bigint[]) as id", [c.id, id]);
+      await a.q("select public.issue_invoice($1, '2026-12-05'::date, '2027-01-04'::date)", [d.id]);
+      issued.push(d.id);
+    }
+    await a.q("select public.mark_paid($1, '2026-12-10'::date)", [issued[0]]);
+    await a.q("select public.credit_invoice($1, '2026-12-11'::date)", [issued[0]]);
+    await a.q('insert into storage.objects (bucket_id, name) values ($1, $2)', ['fakturor', `${USER_A}/faktura-2.pdf`]);
+    await a.q('select public.set_invoice_pdf($1, $2)', [issued[1], `${USER_A}/faktura-2.pdf`]);
+
+    const tables = ['company_settings', 'customers', 'projects', 'time_entries', 'invoices', 'invoice_lines',
+      'invoice_specification', 'storage.buckets', 'storage.objects'];
+    const snapshot = async () => {
+      const result = {};
+      for (const t of tables) result[t] = (await fresh.admin.query(`select * from ${t} order by 1, 2`)).rows;
+      return result;
+    };
+    const before = await snapshot();
+    await fresh.apply('01_grund.sql', '02_fakturering.sql');
+    assert.deepEqual(await snapshot(), before);
+
+    // Skyddet och lagringsreglerna gäller fortfarande.
+    await assert.rejects(a.q('update time_entries set minutes = 30 where id = $1', [ids[1]]),
+      { code: 'ZB400', message: 'Tidposten ligger på faktura 2 och kan inte ändras.' });
+    await assert.rejects(a.q('insert into storage.objects (bucket_id, name) values ($1, $2)', ['fakturor', 'annan/faktura-9.pdf']), denied);
+    assert.equal((await a.q('select name from storage.objects')).length, 1);
+    assert.deepEqual(
+      (await a.q("select public.credit_invoice($1, '2026-12-12'::date) as id", [issued[1]])).length, 1);
+  } finally {
+    await fresh.drop();
+  }
+});
