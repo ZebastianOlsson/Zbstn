@@ -170,8 +170,12 @@ tests/ui/*.test.js    Webbläsartester med Playwright och påhittad Supabase.
   får ingenting.
 - Filer (kvitton, faktura-PDF:er) ligger i privata lagringsfickor (buckets) med
   regler på sökvägen `<owner_id>/…`. De visas via tidsbegränsade länkar.
-- Funktioner i databasen körs som den inloggade användaren (`security
-  invoker`) och omfattas av samma RLS-regler.
+- Fakturatabellerna och tidposternas fakturakoppling kan appen bara läsa.
+  Alla ändringar görs av funktioner i databasen som körs med egen behörighet
+  (`security definer`) och som själva kontrollerar att raden tillhör den
+  inloggade. Det gör att appen inte kan kringgå reglerna genom att skriva
+  direkt i tabellerna. Övriga tabeller skriver appen direkt, under
+  RLS-reglerna.
 
 ## Databasen är vakten
 
