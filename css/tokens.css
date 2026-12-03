@@ -1,0 +1,242 @@
+/*
+ * Zbstn – grafisk profil (design tokens)
+ * Källa och regler: BRAND.md
+ */
+
+@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,400..700,0..100&family=Work+Sans:wght@400;500;600&display=swap");
+
+:root {
+  /* Profilfärger */
+  --zb-green: #2F5D4A;        /* Skogsgrön – primär */
+  --zb-yellow: #F2C14E;       /* Solgul – accent, sparsamt */
+  --zb-ink: #1F2A24;          /* Granskog – brödtext */
+  --zb-linen: #DCD3C1;        /* Linne – linjer, ramar */
+  --zb-paper: #F6F1E7;        /* Papper – sidbakgrund */
+
+  /* Hjälpfärger */
+  --zb-muted: #5B6660;        /* sekundär text, etiketter */
+  --zb-card: #FBF8F2;         /* kort, paneler */
+  --zb-green-light: #CFE0D6;  /* sekundär text på grön */
+  --zb-white: #FFFFFF;        /* text på grön */
+
+  /* Semantiska roller */
+  --zb-bg: var(--zb-paper);
+  --zb-surface: var(--zb-card);
+  --zb-text: var(--zb-ink);
+  --zb-text-muted: var(--zb-muted);
+  --zb-heading: var(--zb-green);
+  --zb-border: var(--zb-linen);
+  --zb-accent: var(--zb-yellow);
+  --zb-on-green: var(--zb-white);
+  --zb-on-green-muted: var(--zb-green-light);
+  --zb-on-yellow: var(--zb-ink);  /* aldrig vit text på gul */
+
+  /* Typsnitt */
+  --zb-font-heading: "Fraunces", Georgia, serif;
+  --zb-font-body: "Work Sans", Arial, sans-serif;
+  --zb-soft: 0;  /* Fraunces SOFT-axel för rubriker (0–100). Loggan använder alltid 100. */
+
+  /* Typskala (rem utgår från 16px) */
+  --zb-size-display: clamp(4rem, 3rem + 2.5vw, 4.75rem); /* 64–76px */
+  --zb-size-h1: 3rem;          /* 48px */
+  --zb-size-h2: 2rem;          /* 32px */
+  --zb-size-h3: 1.25rem;       /* 20px */
+  --zb-size-body: 1.0625rem;   /* 17px */
+  --zb-size-small: 0.9375rem;  /* 15px (14–15) */
+  --zb-size-label: 0.8125rem;  /* 13px (13–14) */
+}
+
+/* ---------- Typografi ---------- */
+
+.zb-display,
+.zb-h1,
+.zb-h2 {
+  font-family: var(--zb-font-heading);
+  font-weight: 600;
+  font-variation-settings: "SOFT" var(--zb-soft);
+  color: var(--zb-heading);
+}
+
+.zb-display {
+  font-size: var(--zb-size-display);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.zb-h1 { font-size: var(--zb-size-h1); line-height: 1.1; }
+.zb-h2 { font-size: var(--zb-size-h2); line-height: 1.2; }
+
+.zb-h3 {
+  font-family: var(--zb-font-body);
+  font-weight: 600;
+  font-size: var(--zb-size-h3);
+  line-height: 1.3;
+  color: var(--zb-heading);
+}
+
+.zb-body {
+  font-family: var(--zb-font-body);
+  font-weight: 400;
+  font-size: var(--zb-size-body);
+  line-height: 1.6;
+  color: var(--zb-text);
+}
+
+.zb-small {
+  font-family: var(--zb-font-body);
+  font-weight: 400;
+  font-size: var(--zb-size-small);
+  line-height: 1.5;
+}
+
+.zb-label {
+  font-family: var(--zb-font-body);
+  font-weight: 600;
+  font-size: var(--zb-size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--zb-text-muted);
+}
+
+/* ---------- Ytor och komponenter ---------- */
+
+.zb-page {
+  background: var(--zb-bg);
+  color: var(--zb-text);
+  font-family: var(--zb-font-body);
+  font-size: var(--zb-size-body);
+  line-height: 1.6;
+}
+
+.zb-surface-green {
+  background: var(--zb-green);
+  color: var(--zb-on-green);
+}
+
+.zb-card {
+  background: var(--zb-surface);
+  border: 1px solid var(--zb-border);
+  border-radius: 8px;
+}
+
+.zb-divider {
+  border: 0;
+  border-top: 1px solid var(--zb-border);
+}
+
+.zb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  font-family: var(--zb-font-body);
+  font-weight: 600;
+  font-size: var(--zb-size-small);
+  line-height: 1;
+  padding: 0.75em 1.25em;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.zb-btn--primary {
+  background: var(--zb-green);
+  color: var(--zb-on-green);
+}
+
+.zb-btn--secondary {
+  background: var(--zb-yellow);
+  color: var(--zb-on-yellow);
+}
+
+.zb-btn--ghost {
+  background: transparent;
+  color: var(--zb-green);
+  border-color: var(--zb-border);
+}
+
+.zb-btn:focus-visible {
+  outline: 2px solid var(--zb-green);
+  outline-offset: 2px;
+}
+
+.zb-chip {
+  display: inline-block;
+  font-family: var(--zb-font-body);
+  font-weight: 500;
+  font-size: var(--zb-size-label);
+  padding: 0.2em 0.7em;
+  border-radius: 999px;
+  background: var(--zb-yellow);
+  color: var(--zb-on-yellow);
+}
+
+/* Markering med gul accent – bakgrund, aldrig gul text på ljust */
+.zb-mark {
+  background: var(--zb-yellow);
+  color: var(--zb-on-yellow);
+  padding: 0 0.2em;
+}
+
+/* ---------- Logotyp (se BRAND.md, avsnitt Logotyp) ----------
+ * Ordbild: <span class="zb-wordmark">zbstn<span class="zb-dot" aria-hidden="true"></span></span>
+ * Ikon:    <span class="zb-icon" aria-label="Zbstn"><span>z<span class="zb-dot" aria-hidden="true"></span></span></span>
+ * Lockup:  <span class="zb-lockup" style="--size:64px" aria-label="Zbstn"> ikon + ordbild </span>
+ */
+
+.zb-wordmark {
+  font-family: var(--zb-font-heading);
+  font-weight: 600;
+  font-variation-settings: "SOFT" 100;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--zb-green);
+  white-space: nowrap;
+}
+
+.zb-dot {
+  display: inline-block;
+  width: 0.17em;
+  height: 0.17em;
+  margin-left: 0.03em;
+  border-radius: 50%;
+  background: var(--zb-yellow);
+}
+
+.zb-icon {
+  --size: 48px;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: var(--zb-green);
+  color: var(--zb-paper);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--zb-font-heading);
+  font-weight: 600;
+  font-variation-settings: "SOFT" 100;
+  font-size: calc(var(--size) * 0.76);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.zb-icon > span { margin-top: -0.12em; }
+.zb-icon .zb-dot { width: 0.18em; height: 0.18em; margin-left: 0.02em; }
+
+.zb-lockup {
+  --size: 48px;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--size) * 0.3);
+}
+
+.zb-lockup .zb-icon { --size: inherit; }
+.zb-lockup .zb-wordmark { font-size: calc(var(--size) * 0.62); }
+
+/* På grön bakgrund */
+.zb-on-green .zb-wordmark { color: var(--zb-paper); }
+.zb-on-green .zb-icon { background: var(--zb-paper); color: var(--zb-green); }
+
+/* På gul bakgrund: punkten i ordbilden blir ink */
+.zb-on-yellow .zb-wordmark { color: var(--zb-green); }
+.zb-on-yellow .zb-wordmark .zb-dot { background: var(--zb-ink); }

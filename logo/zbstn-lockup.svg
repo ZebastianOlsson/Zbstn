@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 256" width="820" height="256" role="img" aria-label="Zbstn">
+  <style>@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,600,100&amp;display=swap');
+  .f{font-family:'Fraunces',Georgia,serif;font-weight:600;font-variation-settings:'SOFT' 100}
+  .w{letter-spacing:-0.02em}</style>
+  <circle cx="128" cy="128" r="128" fill="#2F5D4A"/>
+  <text class="f" x="112" y="172" font-size="190" text-anchor="middle" fill="#F6F1E7">z</text>
+  <circle cx="178" cy="158" r="16" fill="#F2C14E"/>
+  <text class="f w" x="300" y="182" font-size="160" fill="#2F5D4A">zbstn<tspan fill="#F2C14E" font-size="210" dx="2">.</tspan></text>
+</svg>

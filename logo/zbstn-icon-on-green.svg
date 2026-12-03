@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Zbstn">
+  <style>@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,600,100&amp;display=swap');
+  .z{font-family:'Fraunces',Georgia,serif;font-weight:600;font-variation-settings:'SOFT' 100}</style>
+  <circle cx="128" cy="128" r="128" fill="#F6F1E7"/>
+  <text class="z" x="112" y="172" font-size="190" text-anchor="middle" fill="#2F5D4A">z</text>
+  <circle cx="178" cy="158" r="16" fill="#F2C14E"/>
+</svg>
