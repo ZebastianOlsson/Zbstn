@@ -48,14 +48,17 @@ function session(client, uid) {
   return { q, rpc };
 }
 
-export async function freshDb() {
+// files: vilka filer ur supabase/ som körs (standard alla), t.ex. ['01_grund.sql'] för en databas
+// som ägaren ännu inte har kört senare filer i.
+export async function freshDb({ files } = {}) {
   const name = `zbstn_test_${randomBytes(6).toString('hex')}`;
   const root = await connect('postgres');
   await root.query(`create database ${name}`);
   await root.end();
 
   const admin = await connect(name);
-  for (const file of [STUB, ...sqlFiles()]) {
+  const paths = files ? files.map((f) => join(SQL_DIR, f)) : sqlFiles();
+  for (const file of [STUB, ...paths]) {
     const sql = readFileSync(file, 'utf8');
     const runs = file === STUB ? 1 : 2;
     for (let i = 0; i < runs; i++) await admin.query(sql);
@@ -65,6 +68,12 @@ export async function freshDb() {
   return {
     admin,
     as: (uid) => session(app, uid),
+    // Kör om filer ur supabase/ (t.ex. '01_grund.sql') som admin, som när ägaren klistrar in dem igen.
+    async apply(...files) {
+      for (const file of files) await admin.query(readFileSync(join(SQL_DIR, file), 'utf8'));
+    },
+    // En egen uppkoppling för tester av samtidiga transaktioner. Anroparen stänger den med end().
+    connection: () => connect(name),
     async drop() {
       await app.end();
       await admin.end();
