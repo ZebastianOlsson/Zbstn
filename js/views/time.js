@@ -14,6 +14,7 @@ const DISCARD_QUESTION = 'Raden du redigerar har ändringar som inte är sparade
 const DISCARD_OPTIONS = { confirmText: 'Släng ändringarna', cancelText: 'Fortsätt redigera' };
 const EDITING_ERROR = 'Spara eller avbryt redigeringen av raden först.';
 const GONE_ERROR = 'Posten finns inte längre. Spara igen.';
+const EDITED_GONE = 'Posten finns inte längre.';
 const LOCKED_ERROR = 'Posten har hunnit faktureras och kan inte ändras. Spara igen.';
 const LOCKED_NOTE = 'Den är fakturerad och kan inte ändras.';
 const LOCKED_TITLE = 'Fakturerad tid kan inte ändras.';
@@ -454,11 +455,14 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
         clearError(form);
         const entry = readEntry(fields, new Set(choices.map((o) => o.id)));
         if (entry.error) return void showError(form, entry.error);
+        let rows;
         try {
-          await busy(save, () => api.update('time_entries', `id=eq.${row.id}`, entry.value));
+          rows = await busy(save, () => api.update('time_entries', `id=eq.${row.id}`, entry.value));
         } catch (err) {
           return void showError(form, errorText(err));
         }
+        // Posten har tagits bort någon annanstans: redigeringen ligger kvar med texten.
+        if (rows.length === 0) return void showError(form, EDITED_GONE);
         done();
       },
     },

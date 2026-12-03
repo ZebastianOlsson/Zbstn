@@ -531,6 +531,38 @@ test('osparad redigering: menyn frågar, och Stanna behåller sidan och texten',
   assert.deepEqual(app.errors, []);
 });
 
+test('osparad redigering: stängd flik frågar även i äldre webbläsare (returnValue)', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  await page.getByRole('form', { name: 'Redigera tid' }).getByLabel('Timmar').fill('9');
+  const returnValue = await page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    let value;
+    Object.defineProperty(event, 'returnValue', { get: () => value, set: (v) => { value = v; }, configurable: true });
+    window.dispatchEvent(event);
+    return value;
+  });
+  assert.equal(returnValue, '');
+});
+
+test('redigerad post som inte finns längre: meddelandet visas och redigeringen ligger kvar', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a')], hooks: { patch: () => ({ json: [] }) } });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('9');
+  await editor.getByLabel('Anteckningar').fill('- ändrad');
+  await editor.getByRole('button', { name: 'Spara' }).click();
+  await editor.getByRole('alert').filter({ hasText: 'Posten finns inte längre.' }).waitFor();
+  assert.equal(await editor.count(), 1);
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  assert.equal(await editor.getByLabel('Anteckningar').inputValue(), '- ändrad');
+  assert.equal(await editor.getByRole('button', { name: 'Spara' }).isEnabled(), true);
+  assert.equal(await unloadBlocked(page), true);
+  assert.deepEqual(app.errors, []);
+});
+
 test('osparad redigering: Lämna byter sida och vakten följer inte med', async (t) => {
   const app = await open(t, { entries: [entry(5, '2026-12-03', 450)] });
   const { page } = app;

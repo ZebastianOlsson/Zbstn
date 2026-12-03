@@ -207,7 +207,9 @@ function start() {
     render();
   });
   window.addEventListener('beforeunload', (event) => {
-    if (hasUnsaved(null)) event.preventDefault();
+    if (!hasUnsaved(null)) return;
+    event.preventDefault();
+    event.returnValue = ''; // äldre Safari och WebKit frågar bara med returnValue
   });
   render();
 }
