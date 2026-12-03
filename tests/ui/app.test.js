@@ -128,3 +128,25 @@ test('mobilbredd: navigeringen ligger längst ned', async (t) => {
   assert.ok(main.y < mobile.y, 'innehållet ligger ovanför listen');
   assert.deepEqual(app.errors, []);
 });
+
+test('mobilbredd: alla länkar och Logga ut får plats i 390 px, och Logga ut syns även när det är trångt', async (t) => {
+  const app = await openApp({ now: NOW });
+  t.after(app.close);
+  const { page } = app;
+  const nav = page.getByRole('navigation');
+  await nav.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const boxes = async () => page.evaluate(() => [...document.querySelectorAll('.zb-nav__brand, .zb-nav__link, .zb-nav__logout')]
+    .map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim(), left: r.left, right: r.right }; }));
+  for (const box of await boxes()) {
+    assert.ok(box.left >= 0 && box.right <= 390 + 0.5, `${box.text}: ${box.left}–${box.right}`);
+  }
+  assert.equal(await page.evaluate(() => document.querySelector('.zb-nav').scrollWidth), 390);
+
+  // Smalare än så: länkarna kan rullas i sidled, men Logga ut ligger kvar synlig och går att klicka på.
+  await page.setViewportSize({ width: 320, height: 700 });
+  const logout = (await boxes()).find((b) => b.text === 'Logga ut');
+  assert.ok(logout.left >= 0 && logout.right <= 320 + 0.5, `Logga ut: ${logout.left}–${logout.right}`);
+  await nav.getByRole('button', { name: 'Logga ut' }).click({ trial: true });
+  assert.deepEqual(app.errors, []);
+});

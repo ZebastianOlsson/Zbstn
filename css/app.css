@@ -94,20 +94,22 @@ a { color: var(--zb-green); }
   .zb-main { margin-left: var(--zb-nav-width); padding: 2.5rem 3rem; }
 }
 
-/* Mobil: listen längst ned */
+/*
+ * Mobil: listen längst ned. Hemindikatorns yta (safe-area) läggs till under listen, inte inuti den.
+ * Logga ut ligger fast till höger; blir det för trångt rullas länkarna i sidled i stället.
+ */
 @media (max-width: 899.98px) {
   .zb-nav {
     inset: auto 0 0 0;
-    height: var(--zb-nav-height);
+    height: calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px));
     align-items: stretch;
-    overflow-x: auto;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   }
-  .zb-nav__brand { align-items: center; padding: 0 0.75rem; }
+  .zb-nav__brand { flex: 0 0 auto; align-items: center; padding: 0 0.75rem; }
   .zb-nav__brand .zb-lockup { --size: 30px; }
   .zb-nav__brand .zb-wordmark { display: none; }
-  .zb-nav__links { flex: 1; }
-  .zb-nav__links li { flex: 1; display: flex; }
+  .zb-nav__links { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .zb-nav__links li { flex: 1 0 auto; display: flex; }
   .zb-nav__link,
   .zb-nav__logout {
     flex: 1;
@@ -119,8 +121,19 @@ a { color: var(--zb-green); }
     border-top: 3px solid transparent;
     border-bottom: 3px solid transparent;
   }
+  .zb-nav__logout { flex: 0 0 auto; }
   .zb-nav__link[aria-current="page"] { border-top-color: var(--zb-yellow); }
-  .zb-main { padding: 1.25rem 1rem calc(var(--zb-nav-height) + 1.5rem); }
+  .zb-main {
+    padding: 1.25rem max(1rem, env(safe-area-inset-right, 0px))
+      calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px) + 1.5rem) max(1rem, env(safe-area-inset-left, 0px));
+  }
+}
+
+/* Smal telefon: tätare, så att alla länkar och Logga ut får plats bredvid varandra. */
+@media (max-width: 419.98px) {
+  .zb-nav__brand { padding: 0 0.5rem; }
+  .zb-nav__link,
+  .zb-nav__logout { padding: 0 0.3rem; font-size: 0.75rem; }
 }
 
 /* ---------- Inloggning ---------- */
