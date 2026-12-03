@@ -120,7 +120,7 @@ den med HTML/CSS (klasserna finns i `tokens.css`). SVG-filer finns i
 - **Gör inte:** sträck, rotera, lägg skugga eller gradient, skriv i VERSALER
   eller byt typsnitt.
 
-### SVG-filer (`src/Zbstn.Web/wwwroot/logo/`)
+### SVG-filer (`logo/`)
 
 | Fil | Användning |
 |---|---|
