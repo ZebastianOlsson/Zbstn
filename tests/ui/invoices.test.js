@@ -33,9 +33,9 @@ const zb400 = (message) => ({ status: 400, json: { code: 'ZB400', message, detai
  * kreditering skapar en kreditfaktura med negativa rader och frigör tiden.
  * hooks.rpc[name](req, db) och hooks.upload(req, db) kan ge ett eget svar (eller kasta för nätfel).
  */
-function fakeDb({ entries = [], invoices = [], missing = [], hooks = {} } = {}) {
+function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, customers = [KUND, EXEMPEL] } = {}) {
   const db = {
-    customers: [KUND, EXEMPEL], projects: [LOPANDE, FORSTUDIE, EX_LOPANDE],
+    customers: customers.map((c) => ({ ...c })), projects: [LOPANDE, FORSTUDIE, EX_LOPANDE],
     entries: entries.map((e) => ({ ...e })), invoices: [], lines: [], spec: [], storage: new Map(),
     settings: { ...SETTINGS }, missing, nextId: 100, rpcCalls: [],
   };
@@ -352,6 +352,47 @@ test('listan filtrerar på status och kund i adressen', async (t) => {
   await shown('paid|2');
   assert.equal(await page.evaluate(() => location.hash), '#/fakturor?status=paid&kund=2');
   await page.getByText('Inga fakturor med det urvalet.').waitFor();
+  assert.deepEqual(app.errors, []);
+});
+
+test('listan får plats i 1280 px med lång kund och hela statusen synlig', async (t) => {
+  const LONG = { ...KUND, name: 'Exempelbolaget Konsult och Rådgivning i Exempelstad AB' };
+  const september = [entry(30, '2026-09-10', 450, '- September'), entry(31, '2026-09-20', 450, '- September')];
+  const app = await open(t, {
+    hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]', entries: [...september, ...NOVEMBER],
+    customers: [LONG, EXEMPEL],
+    invoices: [
+      { entryIds: [30], period_from: '2026-09-01', period_to: '2026-09-30', issued: { invoice_date: '2026-10-01', due_date: '2026-10-31' } },
+      { entryIds: [31], period_from: '2026-09-01', period_to: '2026-09-30', issued: { invoice_date: '2026-11-15', due_date: '2026-12-15' } },
+      { entryIds: [1] },
+    ],
+  });
+  const { page } = app;
+  assert.deepEqual(page.viewportSize(), { width: 1280, height: 800 });
+  const wrap = page.locator('.zb-invoices__tablewrap');
+  const size = await wrap.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, right: el.getBoundingClientRect().right }));
+  assert.ok(size.scroll <= size.client, `tabellen är ${size.scroll} px i en ruta på ${size.client} px`);
+  // Statuskolumnen: rubriken och varje etikett ryms helt inom rutan och i sin egen bredd.
+  const status = await page.locator('.zb-invoices__table').evaluate((table, right) => [...table.rows].map((row) => {
+    const cell = row.cells[6];
+    const inner = cell.querySelector('span') ?? cell;
+    return { text: inner.textContent, fits: inner.scrollWidth <= inner.clientWidth + 1 && cell.getBoundingClientRect().right <= right + 1 };
+  }), size.right);
+  assert.deepEqual(status, [
+    { text: 'Status', fits: true },
+    { text: 'Utkast', fits: true },
+    { text: 'Utfärdad', fits: true },
+    { text: 'Förfallen', fits: true },
+  ]);
+  // Datum och belopp bryts inte (texten ligger på en rad), medan den långa kunden bryts.
+  const lines = await page.locator('.zb-invoices__table tbody tr').nth(2).evaluate((row) => [1, 3, 4, 5].map((i) => {
+    const range = document.createRange();
+    range.selectNodeContents(row.cells[i]);
+    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+  }));
+  assert.equal(lines[0] > 1, true);
+  assert.deepEqual(lines.slice(1), [1, 1, 1]);
+  assert.deepEqual((await listRows(page))[2].slice(1, 3), [LONG.name, 'september 2026']);
   assert.deepEqual(app.errors, []);
 });
 

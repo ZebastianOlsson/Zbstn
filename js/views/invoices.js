@@ -71,7 +71,7 @@ function table(rows, today) {
         return h('tr', {},
           h('td', {}, h('a', { href: `#/fakturor/${r.id}`, class: 'zb-invoices__link' }, r.number == null ? 'Utkast' : String(r.number))),
           h('td', { class: 'zb-invoices__customer' }, r.customer_name),
-          h('td', {}, periodText(r.period_from, r.period_to)),
+          h('td', { class: 'zb-invoices__period' }, periodText(r.period_from, r.period_to)),
           h('td', {}, r.invoice_date ?? ''),
           h('td', {}, r.due_date ?? ''),
           h('td', { class: 'zb-num' }, formatKronor(r.total_ore)),

@@ -471,7 +471,6 @@ a { color: var(--zb-green); }
   border-collapse: collapse;
   font-size: var(--zb-size-small);
 }
-.zb-invoices__table { min-width: 52rem; }
 .zb-invoices__table th,
 .zb-invoice__table th {
   font-weight: 600;
@@ -488,8 +487,12 @@ a { color: var(--zb-green); }
 .zb-invoice__table th.zb-num { text-align: right; }
 .zb-invoices__table td,
 .zb-invoice__table td { padding: 0.55rem 0.6rem; border-top: 1px solid var(--zb-border); vertical-align: top; }
+/* Listan ska rymmas bredvid menyn: rubriker, kund och period får brytas, datum, belopp och status inte. */
+.zb-invoices__table th { white-space: normal; vertical-align: bottom; }
+.zb-invoices__table th.zb-num { min-width: 7.5rem; } /* "Belopp inkl. moms" på högst två rader */
 .zb-invoices__table td { white-space: nowrap; }
-.zb-invoices__table td.zb-invoices__customer { white-space: normal; min-width: 11rem; }
+.zb-invoices__table td.zb-invoices__customer { white-space: normal; min-width: 9rem; }
+.zb-invoices__table td.zb-invoices__period { white-space: normal; }
 .zb-invoices__table tbody tr:hover { background: var(--zb-card); }
 .zb-invoices__link { font-weight: 600; }
 
