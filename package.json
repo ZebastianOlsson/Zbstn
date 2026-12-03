@@ -1,0 +1,15 @@
+{
+  "name": "zbstn",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "TZ=Europe/Stockholm node --test \"tests/core/**/*.test.js\"",
+    "test:core": "TZ=Europe/Stockholm node --test \"tests/core/**/*.test.js\"",
+    "test:db": "bash tests/db/run.sh"
+  },
+  "devDependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
+    "pdf-lib": "1.17.1",
+    "pg": "^8.13.0"
+  }
+}
