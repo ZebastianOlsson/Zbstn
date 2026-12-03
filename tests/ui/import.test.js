@@ -443,3 +443,107 @@ test('bara text i rutan räknas också som osparad', async (t) => {
   await page.getByRole('heading', { name: 'Importera dagbok' }).waitFor();
   assert.equal(await page.getByLabel('Klistra in dagboken').inputValue(), '2026-11-02\n7h');
 });
+
+test('nytt försök efter avbrutet svar skickar inte dagar som redan sparats', async (t) => {
+  const entries = [];
+  let attempt = 0;
+  const app = await open(t, {
+    entries,
+    rpc: (req) => {
+      attempt += 1;
+      if (attempt === 1) {
+        // Importen sparas, men svaret når aldrig fram.
+        for (const s of req.body.p_sections) {
+          if (s.project_id !== null) for (const d of s.days) entries.push({ date: d.date, project_id: s.project_id });
+        }
+        throw new Error('anslutningen bröts');
+      }
+      return null;
+    },
+  });
+  const { page } = app;
+  await preview(app, 'Exempelbolaget AB Dagbok Oktober\n2026-10-05\n6h\n- workshop om rutiner\n\n2026-10-06\n7,5h\n- uppföljning');
+  await importButton(page).click();
+  await footer(page).getByRole('alert').filter({ hasText: NETWORK }).waitFor();
+  // En omvalidering före nytt försök (byte av projekt fram och tillbaka) ändrar inget i raderna.
+  const ex = section(page, 'Exempelbolaget AB · oktober 2026');
+  await ex.getByLabel('Projekt').selectOption('19');
+  await ex.getByLabel('Projekt').selectOption('20');
+  assert.equal(await tick(page, '2026-10-05').isChecked(), true);
+  await importButton(page).click();
+  await footer(page).getByRole('alert')
+    .filter({ hasText: 'Det finns redan tid för några av datumen. Kontrollera raderna och importera igen.' }).waitFor();
+  assert.equal(rpcCalls(app).length, 1);
+  assert.equal(await row(page, '2026-10-05').getByText('Finns redan').count(), 1);
+  assert.equal(await row(page, '2026-10-06').getByText('Finns redan').count(), 1);
+  assert.equal(await tick(page, '2026-10-05').isChecked(), false);
+  assert.equal(await importButton(page).isDisabled(), true);
+  assert.equal(await importButton(page).innerText(), 'Importera 0 dagar');
+});
+
+test('nytt försök efter nätfel utan sparande skickar en gång till och lyckas', async (t) => {
+  const entries = [{ date: '2026-10-07', project_id: 20 }];
+  let attempt = 0;
+  const app = await open(t, {
+    entries,
+    rpc: () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('nätet är nere');
+      return null;
+    },
+  });
+  const { page } = app;
+  await preview(app, 'Exempelbolaget AB Dagbok Oktober\n2026-10-05\n6h\n- workshop\n\n2026-10-07\n2h\n- redan sparad');
+  assert.equal(await tick(page, '2026-10-07').isChecked(), false);
+  await importButton(page).click();
+  await footer(page).getByRole('alert').filter({ hasText: NETWORK }).waitFor();
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Importerade 1 dag (6 h).' }).waitFor();
+  const calls = rpcCalls(app);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].body, calls[0].body);
+  // Allt hämtades på nytt före andra försöket.
+  const lookups = app.requests.filter((r) => r.path.includes('date=gte.2026-10-05&date=lte.2026-10-07'));
+  assert.equal(lookups.length, 2);
+});
+
+test('kryssad rad som får fel spärrar importen tills den kryssas ur', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await preview(app);
+  const dup = row(page, '2026-11-02').nth(1);
+  await dup.getByRole('checkbox').check();
+  await dup.getByLabel('Timmar').fill('7x');
+  await dup.getByLabel('Timmar').press('Enter');
+  await footer(page).getByText('Rätta raderna med fel eller ta bort krysset.').waitFor();
+  assert.equal(await importButton(page).isDisabled(), true);
+  assert.equal(await dup.getByRole('checkbox').isChecked(), true);
+  assert.equal(await dup.getByRole('checkbox').isDisabled(), false);
+  await dup.getByRole('checkbox').uncheck();
+  await footer(page).getByText('Rätta raderna med fel').waitFor({ state: 'detached' });
+  assert.equal(await importButton(page).isDisabled(), false);
+  assert.equal(await dup.getByRole('checkbox').isDisabled(), true);
+});
+
+test('förvald rad som får fel spärrar, och rättad tas den med igen', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await preview(app);
+  const weekend = row(page, '2026-11-14');
+  await weekend.getByLabel('Timmar').fill('7x');
+  await weekend.getByLabel('Timmar').press('Enter');
+  await footer(page).getByText('Rätta raderna med fel eller ta bort krysset.').waitFor();
+  assert.equal(await importButton(page).isDisabled(), true);
+  assert.equal(await tick(page, '2026-11-14').isChecked(), true);
+  assert.equal(await importButton(page).innerText(), 'Importera 3 dagar');
+
+  await weekend.getByLabel('Timmar').fill('3');
+  await weekend.getByLabel('Timmar').press('Enter');
+  await footer(page).getByText('Rätta raderna med fel').waitFor({ state: 'detached' });
+  assert.equal(await tick(page, '2026-11-14').isChecked(), true);
+  await footer(page).getByText('4 av 6 dagar valda · 20 h').waitFor();
+  assert.equal(await importButton(page).isDisabled(), false);
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Importerade 4 dagar (20 h).' }).waitFor();
+  assert.deepEqual(rpcCalls(app)[0].body.p_sections[0].days[2], { date: '2026-11-14', minutes: 180, notes: '- läste dokumentation' });
+});

@@ -2,6 +2,7 @@
 // ett anrop. Förhandsgranskningen byggs en gång och uppdateras sedan på plats, så att fokus och det ägaren skrivit
 // i tabellen ligger kvar.
 import { h, busy, showError, clearError, errorText, confirmDialog } from '../ui.js';
+import { ApiError } from '../api.js';
 import { parseDiary, withDateText, withHoursText, FLAG } from '../core/diary.js';
 import {
   validateImport, CHOICE_NONE, CHOICE_NEW, flagSeverity, flagLabel, flagMessage, hasError, isIncluded, hasTarget,
@@ -68,8 +69,10 @@ function sectionTitle(sp) {
 export async function render(el, { api, setLeaveGuard, today }) {
   /**
    * Förhandsgranskningen, eller null.
-   * { text, parsed, customers, projects, targets[s] = { name, canCreate, choice, projectId }, ticks, edited,
-   *   result (validateImport), existing: Set('datum|projekt'), range: { from, to } | null, checked: Set(datum) }
+   * { text, parsed, customers, projects, targets[s] = { name, canCreate, choice, projectId }, ticks, pinned, edited,
+   *   result (validateImport), existing: Set('datum|projekt'), range: { from, to } | null, checked: Set(datum), stale }
+   * stale: ett anrop till import_diary gick inte fram, så existing hämtas på nytt för alla datum innan nästa försök.
+   * pinned: rader vars kryss satts av sidan när en ändring gav fel på en medtagen rad (se editDay).
    */
   let preview = null;
   let view = null; // DOM-delarna för förhandsgranskningen
@@ -114,16 +117,14 @@ export async function render(el, { api, setLeaveGuard, today }) {
   async function loadPreview(text, parsed) {
     const dates = parsed.sections.flatMap((s) => s.days.map((d) => d.date)).filter(Boolean).sort();
     const range = dates.length > 0 ? { from: dates[0], to: dates.at(-1) } : null;
-    const [customers, projects, entries] = await Promise.all([
+    const [customers, projects, existing] = await Promise.all([
       api.select('customers', 'select=id,name,is_active&order=name,id'),
       api.select('projects', 'select=id,customer_id,name,is_active&order=name,id'),
-      range
-        ? api.selectAll('time_entries', `select=date,project_id&date=gte.${range.from}&date=lte.${range.to}&order=date,id`)
-        : [],
+      range ? loadExisting(range.from, range.to) : new Set(),
     ]);
     const p = {
-      text, parsed, customers, projects, ticks: new Map(), edited: false, result: null,
-      existing: new Set(entries.map((e) => `${e.date}|${e.project_id}`)), range, checked: new Set(),
+      text, parsed, customers, projects, ticks: new Map(), pinned: new Set(), edited: false, result: null,
+      existing, range, checked: new Set(), stale: false,
     };
     p.targets = parsed.sections.map((section) => initialTarget(p, section));
     revalidate(p);
@@ -164,11 +165,22 @@ export async function render(el, { api, setLeaveGuard, today }) {
   }
 
   const included = (p) => (row) => isIncluded(row, p.ticks.get(rowKey(row)));
+  /**
+   * Raden som ägaren vill ta med, även om den har fel: kryss, annars förvalet. En rad med fel och kryss tas inte
+   * med men spärrar importen, så att den inte faller bort tyst.
+   */
+  const wanted = (p) => (row) => p.ticks.get(rowKey(row)) ?? row.includeByDefault;
   const sectionHasTarget = (p) => (s) => hasTarget(p.targets[s].choice, p.targets[s].canCreate, p.targets[s].projectId);
 
   // ---- Befintlig tid för datum som ändrats i tabellen ----
 
   const isChecked = (p, date) => (p.range !== null && date >= p.range.from && date <= p.range.to) || p.checked.has(date);
+
+  /** Befintlig tid för alla datum mellan from och to, som 'datum|projekt'. */
+  async function loadExisting(from, to) {
+    const rows = await api.selectAll('time_entries', `select=date,project_id&date=gte.${from}&date=lte.${to}&order=date,id`);
+    return new Set(rows.map((e) => `${e.date}|${e.project_id}`));
+  }
 
   /** Hämtar befintlig tid för de datum som inte kontrollerats än. Svarar true om något hämtades. */
   async function checkDates(p, dates) {
@@ -178,6 +190,14 @@ export async function render(el, { api, setLeaveGuard, today }) {
     for (const r of rows) p.existing.add(`${r.date}|${r.project_id}`);
     for (const d of missing) p.checked.add(d);
     return true;
+  }
+
+  /** Hämtar befintlig tid på nytt för alla datum och ersätter det som hämtats tidigare. */
+  async function reloadDates(p, dates) {
+    const sorted = [...dates].sort();
+    const range = sorted.length > 0 ? { from: sorted[0], to: sorted.at(-1) } : null;
+    p.existing = range ? await loadExisting(range.from, range.to) : new Set();
+    Object.assign(p, { range, checked: new Set(), stale: false });
   }
 
   /** Efter ändrat datum. Går anropet inte fram kontrolleras datumet igen när ägaren importerar. */
@@ -265,6 +285,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
     const { sectionIndex: s, dayIndex: d } = row;
     const check = h('input', { type: 'checkbox', onchange: () => {
       p.ticks.set(`${s}:${d}`, check.checked);
+      p.pinned.delete(`${s}:${d}`);
       p.edited = true;
       refresh();
     } });
@@ -287,12 +308,28 @@ export async function render(el, { api, setLeaveGuard, today }) {
     return tr;
   }
 
+  /**
+   * Ändrar en dag. Får en medtagen rad fel behåller den sitt kryss (och spärrar importen) i stället för att falla
+   * bort. Ett sådant kryss släpps när felet är rättat, så att förvalet gäller igen.
+   */
   function editDay(s, d, edit) {
     const p = preview;
+    const key = `${s}:${d}`;
+    const before = p.result.sections[s].rows[d];
+    const wasIncluded = included(p)(before);
     const days = p.parsed.sections[s].days;
     days[d] = edit(days[d]);
     p.edited = true;
-    update();
+    revalidate(p);
+    const row = p.result.sections[s].rows[d];
+    if (hasError(row) && wasIncluded && !p.ticks.has(key)) {
+      p.ticks.set(key, true);
+      p.pinned.add(key);
+    } else if (!hasError(row) && p.pinned.has(key)) {
+      p.ticks.delete(key);
+      p.pinned.delete(key);
+    }
+    refresh();
   }
 
   function update() {
@@ -304,11 +341,13 @@ export async function render(el, { api, setLeaveGuard, today }) {
   function refresh() {
     const p = preview;
     const inc = included(p);
+    const want = wanted(p);
     for (const sp of p.result.sections) {
       for (const row of sp.rows) {
         const ref = view.rows.get(rowKey(row));
-        ref.check.checked = inc(row);
-        ref.check.disabled = hasError(row);
+        // En rad med fel och kryss går att kryssa ur; en rad med fel utan kryss går inte att kryssa.
+        ref.check.checked = want(row);
+        ref.check.disabled = hasError(row) && !want(row);
         ref.check.setAttribute('aria-label', `Ta med ${row.day.dateText}`);
         ref.tr.classList.toggle('zb-import__row--off', !inc(row));
         ref.flags.replaceChildren(...row.flags.map(flagChip));
@@ -327,12 +366,13 @@ export async function render(el, { api, setLeaveGuard, today }) {
 
   /** Varför importen är spärrad, eller null. */
   function blockedReason(p, totals) {
-    const inc = included(p);
+    const want = wanted(p);
     const hasTargetFn = sectionHasTarget(p);
     if (p.text !== textarea.value) return TEXT_CHANGED;
-    if (isBlocked(p.result, inc, hasTargetFn)) {
-      const missing = p.result.sections.find((sp) => needsProject(sp, inc, hasTargetFn(sp.sectionIndex)));
-      return missing ? needsTarget(sectionMonth(missing)) : FIX_ERRORS;
+    if (isBlocked(p.result, want, hasTargetFn)) {
+      if (p.result.sections.some((sp) => sp.rows.some((r) => want(r) && hasError(r)))) return FIX_ERRORS;
+      const missing = p.result.sections.find((sp) => needsProject(sp, want, hasTargetFn(sp.sectionIndex)));
+      return needsTarget(sectionMonth(missing));
     }
     return totals.included === 0 ? NOTHING_CHOSEN : null;
   }
@@ -365,10 +405,13 @@ export async function render(el, { api, setLeaveGuard, today }) {
     setLocked(true);
     try {
       outcome = await busy(button, async () => {
-        // Datum som ändrats i tabellen och inte kunnat kontrolleras mot databasen kontrolleras nu.
+        // Datum som ändrats i tabellen och inte kunnat kontrolleras mot databasen kontrolleras nu. Efter ett
+        // anrop som inte gav svar hämtas allt på nytt (p.stale).
         const before = selectionSignature(p);
-        const dates = p.result.sections.flatMap((sp) => sp.rows.filter(included(p)).map((r) => r.day.date));
-        if (await checkDates(p, dates)) {
+        const dates = p.result.sections.flatMap((sp) => sp.rows.map((r) => r.day.date)).filter(Boolean);
+        const stale = p.stale;
+        if (stale) await reloadDates(p, dates);
+        if (stale || await checkDates(p, dates)) {
           revalidate(p);
           if (selectionSignature(p) !== before) return { changed: true };
         }
@@ -378,6 +421,9 @@ export async function render(el, { api, setLeaveGuard, today }) {
         return { totals, first: sections[0].days[0].date };
       }, 'Importerar…');
     } catch (err) {
+      // Utan svar vet vi inte om importen hann sparas. Nästa försök hämtar då all befintlig tid på nytt, så att
+      // dagar som redan sparats får "Finns redan" och inte skickas en gång till.
+      if (!(err instanceof ApiError && err.code === 'ZB400')) p.stale = true;
       return void showError(footer, errorText(err));
     } finally {
       setLocked(false);
