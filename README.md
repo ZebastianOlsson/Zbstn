@@ -23,6 +23,7 @@ Att tänka på när skripten körs:
 - Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql` bort. Kör därför alltid `02_fakturering.sql` igen efter varje körning av `01_grund.sql`.
 - Båda skripten tål att köras om på live-data. De skapar bara det som saknas, ersätter funktioner, regler och behörigheter, och tar aldrig bort data.
 - `02_fakturering.sql` skapar också den privata Storage-fickan `fakturor` där fakturornas PDF:er sparas.
+- Det är alltid säkert att köra `02_fakturering.sql` igen, även om en tidigare version av filen redan har körts. Den senaste versionen lägger till spärren mot fakturadatum efter idag, sparar bolagets uppgifter på varje utfärdad faktura och kontrollerar PDF:ens sökväg. Kör den en gång till om du körde den före den ändringen. Fakturor som redan utfärdats behåller sina uppgifter; en PDF som skapas för dem senare tar bolagets uppgifter från Inställningar.
 - Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`03_…sql` och så vidare), inte i de befintliga.
 
 ## Före första riktiga fakturan

@@ -48,9 +48,18 @@ function session(client, uid) {
   return { q, rpc };
 }
 
+// Fakturadatumet får inte vara senare än idag (zb_today). Testerna har fasta datum, så med today
+// ersätts zb_today med ett fast datum efter varje körning av SQL-filerna.
+function fixedToday(today) {
+  return `create or replace function public.zb_today() returns date
+    language sql stable security definer set search_path = public, pg_temp
+    as $$ select '${today}'::date $$`;
+}
+
 // files: vilka filer ur supabase/ som körs (standard alla), t.ex. ['01_grund.sql'] för en databas
-// som ägaren ännu inte har kört senare filer i.
-export async function freshDb({ files } = {}) {
+// som ägaren ännu inte har kört senare filer i. today: fast "idag" (ÅÅÅÅ-MM-DD) för databasen.
+export async function freshDb({ files, today } = {}) {
+  if (today !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new Error(`Ogiltigt datum: ${today}`);
   const name = `zbstn_test_${randomBytes(6).toString('hex')}`;
   const root = await connect('postgres');
   await root.query(`create database ${name}`);
@@ -63,6 +72,7 @@ export async function freshDb({ files } = {}) {
     const runs = file === STUB ? 1 : 2;
     for (let i = 0; i < runs; i++) await admin.query(sql);
   }
+  if (today) await admin.query(fixedToday(today));
 
   const app = await connect(name);
   return {
@@ -71,7 +81,10 @@ export async function freshDb({ files } = {}) {
     // Kör om filer ur supabase/ (t.ex. '01_grund.sql') som admin, som när ägaren klistrar in dem igen.
     async apply(...files) {
       for (const file of files) await admin.query(readFileSync(join(SQL_DIR, file), 'utf8'));
+      if (today) await admin.query(fixedToday(today));
     },
+    // Kör SQL-text som admin, t.ex. en äldre version av en fil.
+    applySql: (sql) => admin.query(sql),
     // En egen uppkoppling för tester av samtidiga transaktioner. Anroparen stänger den med end().
     connection: () => connect(name),
     async drop() {

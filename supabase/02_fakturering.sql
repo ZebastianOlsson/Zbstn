@@ -4,7 +4,8 @@
 -- Kör alltid den här filen igen efter att 01_grund.sql har körts, eftersom 01 tar bort
 -- behörigheterna på de kolumner som läggs till här.
 -- Filen tål att köras igen. Den skapar bara det som saknas, ersätter funktioner,
--- regler och behörigheter, och tar aldrig bort data.
+-- regler och behörigheter, och tar aldrig bort data. Den kan också köras över en tidigare
+-- version av sig själv: det som tillkommit (t.ex. invoices.seller_snapshot) läggs till.
 --
 -- Appen kan bara läsa fakturatabellerna och tidposternas fakturakoppling. Alla ändringar görs
 -- av funktionerna nedan, som körs med egen behörighet och själva kontrollerar ägaren. Triggers
@@ -71,6 +72,9 @@ create table if not exists public.invoices (
   updated_at timestamptz not null default now(),
   check (period_from <= period_to)
 );
+
+-- Bolagets uppgifter som de var när fakturan utfärdades (tillkom efter första versionen av filen).
+alter table public.invoices add column if not exists seller_snapshot jsonb;
 
 create unique index if not exists invoices_owner_number_key on public.invoices (owner_id, number) where number is not null;
 create unique index if not exists invoices_credits_invoice_id_key on public.invoices (credits_invoice_id);
@@ -626,13 +630,16 @@ select
   i.customer_snapshot,
   i.created_at,
   i.updated_at,
-  c.name as customer_name,
+  -- En utfärdad faktura visar kundens namn som det stod på fakturan.
+  coalesce(i.customer_snapshot->>'name', c.name) as customer_name,
   i.credits_invoice_id is not null as is_credit_note,
   credit.id is not null as is_credited,
   credit.id as credited_by_id,
   credit.number as credited_by_number,
   original.number as credits_number,
-  coalesce(original.status = 'paid', false) as original_paid
+  coalesce(original.status = 'paid', false) as original_paid,
+  -- Nya kolumner läggs sist, så att vyn kan ersättas i en databas som redan har den.
+  i.seller_snapshot
 from public.invoices i
 join public.customers c on c.id = i.customer_id
 left join public.invoices credit on credit.credits_invoice_id = i.id
@@ -787,8 +794,45 @@ begin
 end
 $$;
 
--- Fakturadatumet krävs och får inte vara före det senaste bland ägarens numrerade fakturor
--- (kreditfakturor ingår). Anroparen håller låset på inställningsraden, så ingen annan numrerar
+-- Dagens datum i Sverige.
+create or replace function public.zb_today() returns date
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select (now() at time zone 'Europe/Stockholm')::date
+$$;
+
+-- Bolagets uppgifter som står på fakturan (js/core/invoiceDocument.js), som de är i raden.
+create or replace function public.zb_seller_snapshot(p_settings public.company_settings) returns jsonb
+language sql
+immutable
+security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object(
+    'name', p_settings.name,
+    'address', p_settings.address,
+    'org_number', p_settings.org_number,
+    'vat_number', p_settings.vat_number,
+    'seat', p_settings.seat,
+    'f_tax_approved', p_settings.f_tax_approved,
+    'email', p_settings.email,
+    'phone', p_settings.phone,
+    'bank_name', p_settings.bank_name,
+    'clearing_number', p_settings.clearing_number,
+    'account_number', p_settings.account_number,
+    'bankgiro', p_settings.bankgiro,
+    'iban', p_settings.iban,
+    'bic', p_settings.bic,
+    'invoice_footer', p_settings.invoice_footer
+  )
+$$;
+
+-- Fakturadatumet krävs, får inte vara senare än idag och inte före det senaste bland ägarens
+-- numrerade fakturor (kreditfakturor ingår). Ett datum framåt i tiden skulle annars låsa hela
+-- serien till det datumet. Anroparen håller låset på inställningsraden, så ingen annan numrerar
 -- under tiden.
 create or replace function public.zb_check_invoice_date(p_owner uuid, p_date date) returns void
 language plpgsql
@@ -801,6 +845,9 @@ declare
 begin
   if p_date is null then
     raise exception using errcode = 'ZB400', message = 'Ange fakturadatum.';
+  end if;
+  if p_date > public.zb_today() then
+    raise exception using errcode = 'ZB400', message = 'Fakturadatumet kan inte vara senare än idag.';
   end if;
   select max(i.invoice_date) into v_latest
   from public.invoices i
@@ -974,6 +1021,7 @@ set search_path = public, pg_temp
 as $$
 declare
   v_owner uuid := auth.uid();
+  v_settings public.company_settings;
   v_number bigint;
   v_inv public.invoices;
 begin
@@ -981,11 +1029,13 @@ begin
     raise exception using errcode = '42501', message = 'Inte inloggad.';
   end if;
 
-  -- 1. Inställningsraden. Saknas den stoppar steg 4, så numreringen körs aldrig utan rad.
-  select s.next_invoice_number into v_number
+  -- 1. Inställningsraden. Saknas den stoppar steg 4, så numreringen körs aldrig utan rad. Låset gör
+  -- också att bolagets uppgifter inte ändras innan de sparas på fakturan.
+  select s.* into v_settings
   from public.company_settings s
   where s.owner_id = v_owner
   for update;
+  v_number := v_settings.next_invoice_number;
 
   -- 2. Utkastet.
   select i.* into v_inv
@@ -1049,6 +1099,7 @@ begin
       invoice_date = p_invoice_date,
       due_date = p_due_date,
       issued_at = now(),
+      seller_snapshot = public.zb_seller_snapshot(v_settings),
       customer_snapshot = (
         select jsonb_build_object(
           'name', c.name,
@@ -1067,7 +1118,8 @@ end
 $$;
 
 -- Kopplar den sparade PDF:en till en utfärdad faktura, en gång. Samma sökväg igen gör ingenting,
--- så att ett nytt försök efter ett nätfel lyckas.
+-- så att ett nytt försök efter ett nätfel lyckas. Sökvägen måste vara <ägare>/faktura-<nummer>.pdf
+-- (pdfPath i js/invoiceData.js; kreditfakturor har nummer i samma serie).
 create or replace function public.set_invoice_pdf(p_invoice_id bigint, p_path text) returns void
 language plpgsql
 security definer
@@ -1095,6 +1147,9 @@ begin
   end if;
   if public.zb_blank(p_path) then
     raise exception using errcode = 'ZB400', message = 'Ange sökvägen till PDF:en.';
+  end if;
+  if p_path <> v_owner::text || '/faktura-' || v_inv.number || '.pdf' then
+    raise exception using errcode = 'ZB400', message = 'Sökvägen till PDF:en stämmer inte med fakturan.';
   end if;
   update public.invoices i set pdf_path = p_path where i.id = v_inv.id and i.owner_id = v_owner;
 end
@@ -1175,6 +1230,7 @@ set search_path = public, pg_temp
 as $$
 declare
   v_owner uuid := auth.uid();
+  v_settings public.company_settings;
   v_number bigint;
   v_orig public.invoices;
   v_id bigint;
@@ -1183,11 +1239,12 @@ begin
     raise exception using errcode = '42501', message = 'Inte inloggad.';
   end if;
 
-  -- Samma lås som issue_invoice: numren delas.
-  select s.next_invoice_number into v_number
+  -- Samma lås som issue_invoice: numren delas, och bolagets uppgifter sparas som de är nu.
+  select s.* into v_settings
   from public.company_settings s
   where s.owner_id = v_owner
   for update;
+  v_number := v_settings.next_invoice_number;
 
   select i.* into v_orig from public.invoices i where i.id = p_invoice_id and i.owner_id = v_owner for update;
   if not found then
@@ -1207,9 +1264,9 @@ begin
 
   -- Kreditfakturan skapas som utkast, så att raderna får läggas in, och utfärdas sedan.
   insert into public.invoices (owner_id, customer_id, period_from, period_to, vat_rate_percent,
-                               credits_invoice_id, include_specification, customer_snapshot)
+                               credits_invoice_id, include_specification, customer_snapshot, seller_snapshot)
   values (v_owner, v_orig.customer_id, v_orig.period_from, v_orig.period_to, v_orig.vat_rate_percent,
-          v_orig.id, false, v_orig.customer_snapshot)
+          v_orig.id, false, v_orig.customer_snapshot, public.zb_seller_snapshot(v_settings))
   returning id into v_id;
 
   -- Samma rader i samma ordning med negativa minuter, så att beloppen blir exakta spegelbilder.
@@ -1380,6 +1437,8 @@ revoke execute on function
   public.zb_blank(text),
   public.zb_readiness(uuid, bigint),
   public.zb_require_ready(uuid, bigint),
+  public.zb_today(),
+  public.zb_seller_snapshot(public.company_settings),
   public.zb_check_invoice_date(uuid, date),
   public.zb_lock_refund(uuid, bigint),
   public.invoices_block_issued(),

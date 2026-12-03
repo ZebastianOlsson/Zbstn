@@ -2,8 +2,11 @@ import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshDb, USER_A, USER_B } from './helpers.js';
 
+// Testernas "idag": alla fasta faktura- och betaldatum nedan ligger på eller före den dagen.
+const TODAY = '2026-12-31';
+
 let db;
-before(async () => { db = await freshDb(); });
+before(async () => { db = await freshDb({ today: TODAY }); });
 after(async () => { await db?.drop(); });
 beforeEach(async () => {
   await db.admin.query(`truncate invoice_specification, invoice_lines, invoices, time_entries, import_batches,
@@ -100,7 +103,7 @@ async function invoice(id) {
   const { rows: [inv] } = await db.admin.query(
     `select number, status, invoice_date::text, due_date::text, paid_date::text, refunded_date::text,
             period_from::text, period_to::text, issued_at, credits_invoice_id, include_specification, note,
-            pdf_path, customer_snapshot, vat_rate_percent, amount_ex_vat_ore, vat_ore, rounding_ore, total_ore
+            pdf_path, customer_snapshot, seller_snapshot, vat_rate_percent, amount_ex_vat_ore, vat_ore, rounding_ore, total_ore
      from invoices where id = $1`, [id]);
   const { rows: lines } = await db.admin.query(
     'select project_id, description, minutes, hourly_rate_ore, amount_ore from invoice_lines where invoice_id = $1 order by id',
@@ -605,6 +608,127 @@ test('set_invoice_pdf en gång', async () => {
   assert.equal((await rawInvoice(creditId)).pdf_path, `${USER_A}/faktura-2.pdf`);
 });
 
+test('fakturadatum efter idag vägras, för faktura och kreditfaktura', async () => {
+  await company();
+  const { customerId, entries } = await setup();
+  const first = await createDraft(A(), customerId, [entries[0]]);
+  const future = zb('Fakturadatumet kan inte vara senare än idag.');
+
+  await assert.rejects(issue(A(), first, '2027-01-01', '2027-01-31'), future);
+  await assert.rejects(issue(A(), first, '2062-11-30', '2062-12-30'), future);
+  assert.equal((await invoice(first)).status, 'draft');
+  assert.equal(await nextNumber(), 1);
+  // Idag går bra, och förfallodatumet får ligga efter idag.
+  assert.equal(await issue(A(), first, TODAY, '2027-01-30'), 1);
+
+  await assert.rejects(credit(A(), first, '2027-01-01'), future);
+  assert.equal(await nextNumber(), 2);
+  assert.equal((await A().q('select id from invoices where credits_invoice_id = $1', [first])).length, 0);
+  await credit(A(), first, TODAY);
+  assert.equal(await nextNumber(), 3);
+
+  // Numreringen fortsätter med dagens datum.
+  const second = await createDraft(A(), customerId, [entries[1]]);
+  assert.equal(await issue(A(), second, TODAY, '2027-01-30'), 3);
+});
+
+test('säljarens uppgifter fryses på fakturan och kreditfakturan', async () => {
+  await company(A(), {
+    ...COMPANY,
+    email: 'kund@example.com',
+    phone: '000-000 00 00',
+    bankgiro: '000-0000',
+    iban: 'SE00 0000 0000 0000 0000 0000',
+    bic: 'EXEMPEL1',
+    invoice_footer: 'Tack för uppdraget.',
+  });
+  const { customerId, entries } = await setup();
+  const id = await createDraft(A(), customerId, entries);
+  assert.equal((await invoice(id)).seller_snapshot, null);
+  await issue(A(), id);
+
+  const seller = {
+    name: 'Exempelbolaget AB',
+    address: 'Exempelgatan 1\n123 45 Exempelstad',
+    org_number: '000000-0000',
+    vat_number: 'SE000000000001',
+    seat: 'Exempelstad',
+    f_tax_approved: true,
+    email: 'kund@example.com',
+    phone: '000-000 00 00',
+    bank_name: 'Exempelbanken',
+    clearing_number: '1234',
+    account_number: '0000000',
+    bankgiro: '000-0000',
+    iban: 'SE00 0000 0000 0000 0000 0000',
+    bic: 'EXEMPEL1',
+    invoice_footer: 'Tack för uppdraget.',
+  };
+  assert.deepEqual((await invoice(id)).seller_snapshot, seller);
+  const [listed] = await A().q('select seller_snapshot from invoice_list where id = $1', [id]);
+  assert.deepEqual(listed.seller_snapshot, seller);
+
+  // Nya bolagsuppgifter ändrar inte den utfärdade fakturan, men kreditfakturan får dem som gäller då.
+  await A().q("update company_settings set name = 'Exempelbolaget AB (nytt)', bankgiro = null, invoice_footer = null");
+  assert.deepEqual((await invoice(id)).seller_snapshot, seller);
+  const creditId = await credit(A(), id, '2026-12-06');
+  assert.deepEqual((await invoice(creditId)).seller_snapshot,
+    { ...seller, name: 'Exempelbolaget AB (nytt)', bankgiro: null, invoice_footer: null });
+
+  // Ingen, inte ens databasens ägare, kan ändra den frysta kopian.
+  for (const target of [id, creditId]) {
+    await assert.rejects(
+      db.admin.query(`update invoices set seller_snapshot = '{"name": "Annat AB"}' where id = $1`, [target]), frozen);
+    await assert.rejects(db.admin.query('update invoices set seller_snapshot = null where id = $1', [target]), frozen);
+  }
+  await assert.rejects(A().q("update invoices set seller_snapshot = '{}'"), denied);
+  assert.deepEqual((await invoice(id)).seller_snapshot, seller);
+});
+
+test('set_invoice_pdf kräver fakturans egen sökväg', async () => {
+  await company();
+  const { customerId, entries } = await setup();
+  const id = await createDraft(A(), customerId, entries);
+  await issue(A(), id);
+  const wrong = zb('Sökvägen till PDF:en stämmer inte med fakturan.');
+  for (const path of [
+    `${USER_A}/faktura-2.pdf`,
+    `${USER_B}/faktura-1.pdf`,
+    'faktura-1.pdf',
+    `${USER_A}/Faktura-1.pdf`,
+    `${USER_A}/faktura-1.pdf.pdf`,
+    `${USER_A}/annat/faktura-1.pdf`,
+    ` ${USER_A}/faktura-1.pdf`,
+  ]) {
+    await assert.rejects(setPdf(A(), id, path), wrong, path);
+  }
+  assert.equal((await rawInvoice(id)).pdf_path, null);
+  await setPdf(A(), id, `${USER_A}/faktura-1.pdf`);
+
+  // Kreditfakturan har nummer i samma serie och samma slags namn.
+  const creditId = await credit(A(), id, '2026-12-06');
+  await assert.rejects(setPdf(A(), creditId, `${USER_A}/faktura-1.pdf`), wrong);
+  await setPdf(A(), creditId, `${USER_A}/faktura-2.pdf`);
+  assert.equal((await rawInvoice(creditId)).pdf_path, `${USER_A}/faktura-2.pdf`);
+});
+
+test('fakturalistan visar kundnamnet från fakturan, och utkast kundens nuvarande namn', async () => {
+  await company();
+  const { customerId, entries } = await setup();
+  const id = await createDraft(A(), customerId, [entries[0]]);
+  await issue(A(), id);
+  const creditId = await credit(A(), id, '2026-12-06');
+  const draftId = await createDraft(A(), customerId, [entries[1]]);
+
+  await A().q("update customers set name = 'Exempelbolaget AB' where id = $1", [customerId]);
+  const rows = await A().q('select id, customer_name from invoice_list order by id');
+  assert.deepEqual(rows.map((r) => [Number(r.id), r.customer_name]), [
+    [id, 'Kund AB'],
+    [creditId, 'Kund AB'],
+    [draftId, 'Exempelbolaget AB'],
+  ]);
+});
+
 test('B kan inte utfärda A:s utkast', async () => {
   await company();
   await company(B());
@@ -660,6 +784,8 @@ test('anon och utan inloggning vägrar, och klienten når inte de interna funkti
     `zb_readiness('${USER_A}', ${customerId})`,
     `zb_require_ready('${USER_A}', ${customerId})`,
     `zb_check_invoice_date('${USER_A}', '2026-12-05')`,
+    'zb_today()',
+    `zb_seller_snapshot((select s from company_settings s where owner_id = '${USER_A}'))`,
   ]) {
     await assert.rejects(A().q(`select public.${fn}`), denied, fn);
   }
