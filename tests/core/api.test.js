@@ -289,3 +289,56 @@ test('utan session ger anrop utloggning', async () => {
   await assert.rejects(api.select('customers', ''), { message: 'Du har loggats ut. Logga in igen.' });
   assert.equal(calls.length, 0);
 });
+
+// Förnyelsen: bara ett avvisat refresh token loggar ut. Tillfälliga fel behåller sessionen.
+function refreshFails(refreshReply) {
+  return setup(({ url }) => {
+    if (url.includes('/auth/v1/token')) return refreshReply();
+    return json(401, { code: 'PGRST301', message: 'JWT expired' });
+  });
+}
+
+for (const [status, body] of [
+  [400, { error: 'invalid_grant', error_description: 'Invalid Refresh Token' }],
+  [401, { code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }],
+  [403, { code: 'session_not_found', msg: 'Session not found' }],
+]) {
+  test(`förnyelse avvisad med ${status} loggar ut`, async (t) => {
+    quietConsole(t);
+    const { api, storage } = refreshFails(() => json(status, body));
+    let signedOut = 0;
+    api.onSignedOut(() => { signedOut += 1; });
+    await assert.rejects(api.select('customers', ''), { message: 'Du har loggats ut. Logga in igen.' });
+    assert.equal(signedOut, 1);
+    assert.equal(storage.getItem('zb.session'), null);
+  });
+}
+
+for (const status of [500, 503, 429]) {
+  test(`förnyelse med ${status} behåller sessionen`, async (t) => {
+    quietConsole(t);
+    const { api, storage } = refreshFails(() => json(status, { msg: 'Temporary error' }));
+    let signedOut = 0;
+    api.onSignedOut(() => { signedOut += 1; });
+    await assert.rejects(api.select('customers', ''), (err) => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.message, 'Något gick fel. Försök igen.');
+      assert.equal(err.status, status);
+      return true;
+    });
+    assert.equal(signedOut, 0);
+    assert.equal(storage.getItem('zb.session'), storedSession());
+  });
+}
+
+test('förnyelse utan nät behåller sessionen', async (t) => {
+  quietConsole(t);
+  const { api, storage } = refreshFails(() => { throw new TypeError('Failed to fetch'); });
+  let signedOut = 0;
+  api.onSignedOut(() => { signedOut += 1; });
+  await assert.rejects(api.select('customers', ''), {
+    message: 'Kunde inte nå databasen. Kontrollera uppkopplingen och försök igen.',
+  });
+  assert.equal(signedOut, 0);
+  assert.equal(storage.getItem('zb.session'), storedSession());
+});

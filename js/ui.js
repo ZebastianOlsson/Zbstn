@@ -37,25 +37,36 @@ export function lockup(size) {
     h('span', { class: 'zb-wordmark', 'aria-hidden': 'true' }, 'zbstn', dot()));
 }
 
+const running = new WeakMap();
+
 /**
  * Spärrar knappen och visar `label` medan asyncFn körs. Knappen återställs även vid fel.
- * Ett nytt anrop medan knappen redan är upptagen gör ingenting.
+ * Returnerar funktionens resultat eller kastar vidare. Ett nytt anrop medan knappen är upptagen
+ * (t.ex. en genväg som Ctrl+Enter) kör inte asyncFn igen utan får samma löfte som det pågående
+ * anropet, alltså samma resultat eller samma fel.
  */
-export async function busy(button, asyncFn, label = 'Sparar…') {
-  if (button.dataset.busy) return undefined;
+export function busy(button, asyncFn, label = 'Sparar…') {
+  const pending = running.get(button);
+  if (pending) return pending;
   const text = button.textContent;
-  button.dataset.busy = '1';
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
   button.textContent = label;
+  let started;
   try {
-    return await asyncFn();
-  } finally {
-    delete button.dataset.busy;
+    started = Promise.resolve(asyncFn());
+  } catch (err) {
+    started = Promise.reject(err);
+  }
+  // finally körs alltid asynkront, alltså efter running.set nedan.
+  const promise = started.finally(() => {
+    running.delete(button);
     button.disabled = false;
     button.removeAttribute('aria-busy');
     button.textContent = text;
-  }
+  });
+  running.set(button, promise);
+  return promise;
 }
 
 /** Meningen som ska visas för ett fel. Oväntade fel loggas och visas som "Något gick fel". */

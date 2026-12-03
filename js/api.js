@@ -11,6 +11,8 @@ export const MESSAGES = {
 const SESSION_KEY = 'zb.session';
 const REFRESH_MARGIN_MS = 60_000;
 const PAGE_SIZE = 1000;
+// Svar där Supabase avvisar refresh token (t.ex. invalid_grant, refresh_token_not_found): då loggas ägaren ut.
+const REJECTED_REFRESH = new Set([400, 401, 403]);
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = null } = {}) {
@@ -108,10 +110,12 @@ export function createApi({ url, key, storage = globalThis.localStorage, fetch =
     if (!current) throw signedOutError();
     const res = await send('/auth/v1/token?grant_type=refresh_token',
       jsonInit('POST', { refresh_token: current.refreshToken }), key);
-    if (!res.ok) {
+    if (REJECTED_REFRESH.has(res.status)) {
       console.error('Sessionen kunde inte förnyas', res.status, res.body);
       throw signedOutError();
     }
+    // Tillfälliga fel (5xx, 429): sessionen ligger kvar så att inget av det ägaren skrivit försvinner.
+    if (!res.ok) throw failure(res, '/auth/v1/token?grant_type=refresh_token');
     return saveSession(res.body);
   }
 
