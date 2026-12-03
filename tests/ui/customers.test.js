@@ -6,12 +6,14 @@ const NOW = '2026-12-03T10:00:00Z';
 const CUSTOMER = { id: 1, name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30, is_active: true };
 const LOPANDE = { id: 10, customer_id: 1, name: 'Löpande', hourly_rate_ore: null, is_active: true };
 
-function routesWith({ customers = [], projects = [], settings = [], post, patch } = {}) {
+function routesWith({ customers = [], projects = [], settings = [], post, patch, projectPost, projectPatch } = {}) {
   return [
     { path: /^\/rest\/v1\/customers\?select=/, reply: () => ({ json: customers }) },
     { path: /^\/rest\/v1\/projects\?select=/, reply: () => ({ json: projects }) },
     { path: /^\/rest\/v1\/company_settings/, reply: () => ({ json: settings }) },
     post && { method: 'POST', path: /^\/rest\/v1\/customers/, reply: post },
+    projectPost && { method: 'POST', path: /^\/rest\/v1\/projects/, reply: projectPost },
+    projectPatch && { method: 'PATCH', path: /^\/rest\/v1\/projects/, reply: projectPatch },
     patch && { method: 'PATCH', path: /^\/rest\/v1\/customers/, reply: patch },
   ].filter(Boolean);
 }
@@ -110,9 +112,10 @@ test('projekt utan eget pris visar Kundens pris', async (t) => {
     projects: [LOPANDE, { id: 11, customer_id: 1, name: 'Förstudie', hourly_rate_ore: 150000, is_active: true }],
   });
   const card = app.page.getByRole('region', { name: 'Kund AB' });
-  const rows = card.locator('form').filter({ has: app.page.getByLabel('Projekt', { exact: true }) });
+  const rows = card.locator('form.zb-customers__project').filter({ has: app.page.getByLabel('Projekt', { exact: true }) });
   assert.equal(await rows.count(), 2);
-  assert.equal(await rows.nth(0).getByPlaceholder('Kundens pris').inputValue(), '');
+  assert.equal(await rows.nth(0).locator('.zb-customers__price').innerText(), 'Kundens pris');
+  assert.equal((await rows.nth(1).locator('.zb-customers__price').innerText()).replace(/\u00a0/g, ' '), '1 500,00 kr');
   assert.equal(await rows.nth(1).getByLabel('Timpris (kr)').inputValue(), '1 500');
 });
 
@@ -159,7 +162,10 @@ test('redigering skickar ändrade fält och inaktiva kunder ligger under Inaktiv
 });
 
 test('nytt projekt utan pris skickar null', async (t) => {
-  const app = await open(t, { customers: [CUSTOMER], projects: [LOPANDE] });
+  const app = await open(t, {
+    customers: [CUSTOMER], projects: [LOPANDE],
+    projectPost: () => ({ status: 201, json: [{ id: 11, customer_id: 1, name: 'Förstudie', hourly_rate_ore: null, is_active: true }] }),
+  });
   const { page } = app;
   const form = page.locator('form', { hasText: 'Nytt projekt' });
   await form.getByLabel('Nytt projekt').fill('Förstudie');
@@ -168,4 +174,42 @@ test('nytt projekt utan pris skickar null', async (t) => {
   const [post] = writes(app);
   assert.match(post.path, /^\/rest\/v1\/projects/);
   assert.deepEqual(post.body, { customer_id: 1, name: 'Förstudie', hourly_rate_ore: null });
+});
+
+test('sparande av en rad tappar inte osparad text i andra rader', async (t) => {
+  const other = { ...CUSTOMER, id: 2, name: 'Annan Kund AB' };
+  const app = await open(t, {
+    customers: [CUSTOMER, other],
+    projects: [LOPANDE, { ...LOPANDE, id: 12, customer_id: 2 }],
+    patch: () => ({ json: [{ ...other, hourly_rate_ore: 140000 }] }),
+    projectPatch: () => ({ json: [{ ...LOPANDE, name: 'Löpande 2' }] }),
+  });
+  const { page } = app;
+  const cardA = page.getByRole('region', { name: 'Kund AB', exact: true });
+  const cardB = page.getByRole('region', { name: 'Annan Kund AB' });
+  await cardA.getByLabel('Namn').first().fill('Halvskrivet namn');
+  await cardA.getByLabel('Projekt', { exact: true }).fill('Halvskrivet projekt');
+  // Spara en annan kund och ett annat projekt.
+  await cardB.getByLabel('Timpris (kr)').first().fill('1 400');
+  await cardB.getByRole('button', { name: 'Spara' }).first().click();
+  await waitUntil(() => writes(app).length === 1);
+  await cardB.getByLabel('Projekt', { exact: true }).fill('Löpande 2');
+  await cardB.getByRole('button', { name: 'Spara' }).nth(1).click();
+  await waitUntil(() => writes(app).length === 2);
+  assert.equal(await cardA.getByLabel('Namn').first().inputValue(), 'Halvskrivet namn');
+  assert.equal(await cardA.getByLabel('Projekt', { exact: true }).inputValue(), 'Halvskrivet projekt');
+  assert.deepEqual(app.errors, []);
+});
+
+test('kund som görs inaktiv flyttas under Inaktiva', async (t) => {
+  const app = await open(t, {
+    customers: [CUSTOMER], projects: [LOPANDE],
+    patch: () => ({ json: [{ ...CUSTOMER, is_active: false }] }),
+  });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  await card.getByLabel('Aktiv').first().uncheck();
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await page.getByRole('heading', { name: 'Inaktiva' }).waitFor();
+  assert.deepEqual(app.errors, []);
 });

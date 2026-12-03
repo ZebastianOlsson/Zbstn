@@ -218,4 +218,4 @@ a { color: var(--zb-green); }
 }
 .zb-customers__project { padding-top: 0.75rem; border-top: 1px solid var(--zb-border); }
 .zb-field--check { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 0.5rem; }
-.zb-field--check input { width: auto; }
+.zb-field--check input { width: auto; accent-color: var(--zb-green); }

@@ -36,6 +36,17 @@ function checkField(label, input) {
   return h('div', { class: 'zb-field zb-field--check' }, input, h('label', { for: id }, label));
 }
 
+/** Sätter in kortet på rätt plats i alfabetisk ordning, utan att röra övriga kort. */
+function placeSorted(box, node, name) {
+  node.dataset.name = name;
+  const before = [...box.children].find((c) => c !== node && (c.dataset.name ?? '').localeCompare(name, 'sv') > 0);
+  box.insertBefore(node, before ?? null);
+}
+
+/**
+ * Sidan uppdateras på plats efter varje sparande: bara den rad som sparats ändras, så att det som ägaren
+ * skrivit i andra rader ligger kvar.
+ */
 /** ctx = { api } */
 export async function render(el, { api }) {
   const content = h('div', { class: 'zb-customers' });
@@ -48,33 +59,41 @@ export async function render(el, { api }) {
   ]);
   const defaultRate = settings[0]?.default_hourly_rate_ore ?? null;
 
-  // Ny kund ligger utanför listan, så att en omladdning av listan inte rensar fälten.
-  const newForm = buildNewCustomerForm(api, defaultRate, reloadList);
-  const list = h('div', { class: 'zb-customers__list' });
-  content.append(newForm, list);
-  drawList(customers, projects);
+  const empty = h('p', { class: 'zb-body' }, 'Inga kunder än.');
+  const activeBox = h('div', { class: 'zb-customers__list' });
+  const inactiveBox = h('div', { class: 'zb-customers__list' });
+  const inactiveHeading = h('h2', { class: 'zb-h3' }, 'Inaktiva');
 
-  async function reloadList() {
-    const [c, p] = await Promise.all([
-      api.select('customers', 'select=*&order=name'),
-      api.select('projects', 'select=*&order=name'),
-    ]);
-    drawList(c, p);
+  /** Visar rätt grupp och rubrik efter att ett kort lagts till eller flyttats. */
+  function syncGroups() {
+    inactiveHeading.hidden = inactiveBox.children.length === 0;
+    empty.hidden = activeBox.children.length + inactiveBox.children.length > 0;
   }
 
-  function drawList(allCustomers, allProjects) {
-    const card = (c) => buildCustomerCard(api, c, allProjects.filter((p) => p.customer_id === c.id), reloadList);
-    const active = allCustomers.filter((c) => c.is_active);
-    const inactive = allCustomers.filter((c) => !c.is_active);
-    list.replaceChildren(
-      ...(active.length || inactive.length ? [] : [h('p', { class: 'zb-body' }, 'Inga kunder än.')]),
-      ...active.map(card),
-      inactive.length ? h('h2', { class: 'zb-h3' }, 'Inaktiva') : null,
-      ...inactive.map(card));
+  /** Lägger kortet i rätt grupp. Flyttar det befintliga elementet, så att inmatningen ligger kvar. */
+  function place(card, customer) {
+    placeSorted(customer.is_active ? activeBox : inactiveBox, card, customer.name);
+    syncGroups();
   }
+
+  function addCard(customer, customerProjects) {
+    const card = buildCustomerCard(api, customer, customerProjects, (saved) => place(card, saved));
+    place(card, customer);
+  }
+
+  async function customerCreated(customer) {
+    // Databasen ger en ny kund projektet "Löpande"; hämta just den kundens projekt.
+    const own = await api.select('projects', `select=*&customer_id=eq.${customer.id}&order=name`);
+    addCard(customer, own);
+  }
+
+  const newForm = buildNewCustomerForm(api, defaultRate, customerCreated);
+  content.append(newForm, empty, activeBox, inactiveHeading, inactiveBox);
+  for (const c of customers) addCard(c, projects.filter((p) => p.customer_id === c.id));
+  syncGroups();
 }
 
-function buildNewCustomerForm(api, defaultRate, reload) {
+function buildNewCustomerForm(api, defaultRate, onCreated) {
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'off' });
   const rate = h('input', { type: 'text', name: 'rate', inputmode: 'decimal', value: priceField(defaultRate) });
   const terms = h('input', { type: 'text', name: 'terms', inputmode: 'numeric', value: '30' });
@@ -86,14 +105,15 @@ function buildNewCustomerForm(api, defaultRate, reload) {
     if (rateOre == null) return void showError(form, PRICE_ERROR);
     const days = parseTerms(terms.value);
     if (days == null) return void showError(form, TERMS_ERROR);
+    let created;
     try {
-      await busy(button, () => api.insert('customers', { name: name.value.trim(), hourly_rate_ore: rateOre, payment_terms_days: days }));
+      [created] = await busy(button, () => api.insert('customers', { name: name.value.trim(), hourly_rate_ore: rateOre, payment_terms_days: days }));
     } catch (err) {
       return void showError(form, errorText(err));
     }
     name.value = '';
     try {
-      await reload();
+      await onCreated(created);
     } catch (err) {
       showError(form, errorText(err));
     }
@@ -105,7 +125,8 @@ function buildNewCustomerForm(api, defaultRate, reload) {
   return form;
 }
 
-function buildCustomerCard(api, customer, customerProjects, reload) {
+function buildCustomerCard(api, initial, customerProjects, onSaved) {
+  let customer = initial;
   const name = h('input', { type: 'text', name: 'name', value: customer.name, autocomplete: 'off' });
   const rate = h('input', { type: 'text', name: 'rate', inputmode: 'decimal', value: priceField(customer.hourly_rate_ore) });
   const terms = h('input', { type: 'text', name: 'terms', inputmode: 'numeric', value: String(customer.payment_terms_days) });
@@ -120,10 +141,16 @@ function buildCustomerCard(api, customer, customerProjects, reload) {
     const days = parseTerms(terms.value);
     if (days == null) return void showError(form, TERMS_ERROR);
     try {
-      await busy(button, () => api.update('customers', `id=eq.${customer.id}`, {
+      const [saved] = await busy(button, () => api.update('customers', `id=eq.${customer.id}`, {
         name: name.value.trim(), hourly_rate_ore: rateOre, payment_terms_days: days, is_active: active.checked,
       }));
-      await reload();
+      customer = saved;
+      name.value = saved.name;
+      rate.value = priceField(saved.hourly_rate_ore);
+      terms.value = String(saved.payment_terms_days);
+      active.checked = saved.is_active;
+      section.setAttribute('aria-label', saved.name);
+      onSaved(saved);
     } catch (err) {
       showError(form, errorText(err));
     }
@@ -132,17 +159,25 @@ function buildCustomerCard(api, customer, customerProjects, reload) {
     field('Namn', name), field('Timpris (kr)', rate), field('Betalvillkor (dagar)', terms), checkField('Aktiv', active)),
   h('div', { class: 'zb-form__actions' }, button));
 
-  return h('section', { class: 'zb-card zb-customers__card', 'aria-label': customer.name },
+  const newProject = buildNewProjectForm(api, customer, (row) => newProject.before(buildProjectRow(api, row)));
+  const section = h('section', { class: 'zb-card zb-customers__card', 'aria-label': customer.name },
     form,
     h('h3', { class: 'zb-label' }, 'Projekt'),
-    ...customerProjects.map((p) => buildProjectRow(api, p, reload)),
-    buildNewProjectForm(api, customer, reload));
+    ...customerProjects.map((p) => buildProjectRow(api, p)),
+    newProject);
+  return section;
 }
 
-function buildProjectRow(api, project, reload) {
+function priceText(project) {
+  return project.hourly_rate_ore == null ? 'Kundens pris' : formatKronor(project.hourly_rate_ore);
+}
+
+function buildProjectRow(api, initial) {
+  let project = initial;
   const name = h('input', { type: 'text', name: 'name', value: project.name, autocomplete: 'off' });
   const rate = h('input', { type: 'text', name: 'rate', inputmode: 'decimal', placeholder: 'Kundens pris', value: priceField(project.hourly_rate_ore) });
   const active = h('input', { type: 'checkbox', name: 'active', checked: project.is_active });
+  const shown = h('span', { class: 'zb-customers__price' }, priceText(project));
   const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--ghost' }, 'Spara');
   const form = h('form', { class: 'zb-form zb-customers__project', onsubmit: async (event) => {
     event.preventDefault();
@@ -153,21 +188,26 @@ function buildProjectRow(api, project, reload) {
       if (rateOre == null) return void showError(form, PRICE_ERROR);
     }
     try {
-      await busy(button, () => api.update('projects', `id=eq.${project.id}`, {
+      const [saved] = await busy(button, () => api.update('projects', `id=eq.${project.id}`, {
         name: name.value.trim(), hourly_rate_ore: rateOre, is_active: active.checked,
       }));
-      await reload();
+      project = saved;
+      name.value = saved.name;
+      rate.value = priceField(saved.hourly_rate_ore);
+      active.checked = saved.is_active;
+      shown.textContent = priceText(saved);
     } catch (err) {
       showError(form, errorText(err));
     }
   } },
   h('div', { class: 'zb-customers__fields' },
-    field('Projekt', name), field('Timpris (kr)', rate), checkField('Aktiv', active)),
+    field('Projekt', name), field('Timpris (kr)', rate), checkField('Aktiv', active),
+    h('div', { class: 'zb-field' }, h('span', { class: 'zb-label' }, 'Pris'), shown)),
   h('div', { class: 'zb-form__actions' }, button));
   return form;
 }
 
-function buildNewProjectForm(api, customer, reload) {
+function buildNewProjectForm(api, customer, onCreated) {
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'off' });
   const rate = h('input', { type: 'text', name: 'rate', inputmode: 'decimal', placeholder: 'Kundens pris' });
   const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--ghost' }, 'Lägg till projekt');
@@ -179,18 +219,15 @@ function buildNewProjectForm(api, customer, reload) {
       rateOre = parsePrice(rate.value);
       if (rateOre == null) return void showError(form, PRICE_ERROR);
     }
+    let created;
     try {
-      await busy(button, () => api.insert('projects', { customer_id: customer.id, name: name.value.trim(), hourly_rate_ore: rateOre }));
+      [created] = await busy(button, () => api.insert('projects', { customer_id: customer.id, name: name.value.trim(), hourly_rate_ore: rateOre }));
     } catch (err) {
       return void showError(form, errorText(err));
     }
     name.value = '';
     rate.value = '';
-    try {
-      await reload();
-    } catch (err) {
-      showError(form, errorText(err));
-    }
+    onCreated(created);
   } },
   h('div', { class: 'zb-customers__fields' }, field('Nytt projekt', name), field('Timpris (kr)', rate)),
   h('div', { class: 'zb-form__actions' }, button));
