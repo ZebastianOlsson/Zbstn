@@ -255,41 +255,60 @@ class Layout {
 
   // -------------------------------------------------------------------------
   // Tabeller: celler är listor av rader, varje rad en lista av textbitar { text, dx, font, color }.
-  // Rubrikraden upprepas när tabellen bryts. En rad som inte ryms flyttas till nästa sida, och en
-  // rad som är högre än en hel sida bryts mellan sina textrader.
+  // Rubrikraden upprepas när tabellen bryts och står aldrig ensam längst ned på en sida. En rad som
+  // inte ryms flyttas till nästa sida, och en rad som är högre än en hel sida bryts mellan sina
+  // textrader. Med `continued(rowIndex)` visar första kolumnen den texten när raden fortsätter på
+  // en ny sida (till exempel "2026-11-05 (forts.)").
   // -------------------------------------------------------------------------
 
-  table(columns, rows, { size = BODY, leading = BODY_LEADING } = {}) {
+  table(columns, rows, { size = BODY, leading = BODY_LEADING, continued = null } = {}) {
     const xs = [];
     let x = MARGIN;
     for (const column of columns) {
       xs.push(x);
       x += column.width + COLUMN_GAP;
     }
+    const headerLeading = SMALL_LEADING + 2;
+    const headerHeight = headerLeading + CELL_PADDING;
     const drawHeader = () => {
-      const headerLeading = SMALL_LEADING + 2;
       columns.forEach((column, i) => {
         const font = this.font.semibold;
         const dx = column.align === 'right' ? column.width - this.width(column.title, font, LABEL) : 0;
         this.text(column.title, xs[i] + dx, this.baseline(font, LABEL, headerLeading), { font, size: LABEL });
       });
-      this.space(headerLeading + CELL_PADDING);
+      this.space(headerHeight);
       this.rule(this.y + CELL_PADDING / 2, RULE_GREY);
     };
+    const rowHeight = (cells) => Math.max(...cells.map((cell) => cell.length)) * leading + 2 * CELL_PADDING;
+    // Höjden en rad kan få på en ny sida, under sidhuvudet och rubrikraden.
+    const rowRoom = this.pageRoom() - headerHeight;
 
-    this.ensure(SMALL_LEADING + 2 * CELL_PADDING + leading * 2);
+    // Rubrikraden och första raden hålls ihop, högst en sida.
+    const first = rows.length > 0 ? rowHeight(rows[0]) : leading + 2 * CELL_PADDING;
+    this.ensure(headerHeight + Math.min(first, rowRoom));
     drawHeader();
     this.tableHeader = drawHeader;
 
-    for (const cells of rows) {
-      const lineCount = Math.max(...cells.map((cell) => cell.length));
-      const height = lineCount * leading + 2 * CELL_PADDING;
-      if (this.y - height < CONTENT_BOTTOM && height <= this.contentTop - CONTENT_BOTTOM) this.newPage();
+    rows.forEach((cells, rowIndex) => {
+      if (this.y - rowHeight(cells) < CONTENT_BOTTOM && rowHeight(cells) <= rowRoom) this.newPage();
       this.space(CELL_PADDING);
+      // Rader i första kolumnen; byts mot fortsättningstexten när raden bryts över en sida.
+      let firstColumn = cells[0];
+      let firstOffset = 0;
+      let lineCount = Math.max(...cells.map((cell) => cell.length));
       for (let line = 0; line < lineCount; line++) {
-        if (this.y - leading < CONTENT_BOTTOM) this.newPage();
+        if (this.y - leading < CONTENT_BOTTOM) {
+          this.newPage();
+          this.space(CELL_PADDING);
+          if (continued) {
+            firstColumn = this.textCell(continued(rowIndex), columns[0].width);
+            firstOffset = line;
+            lineCount = Math.max(lineCount, line + firstColumn.length);
+          }
+        }
         cells.forEach((cell, i) => {
-          for (const piece of cell[line] ?? []) {
+          const pieces = i === 0 ? firstColumn[line - firstOffset] : cell[line];
+          for (const piece of pieces ?? []) {
             const font = piece.font ?? this.font.regular;
             const dx = columns[i].align === 'right'
               ? columns[i].width - this.width(piece.text, font, size)
@@ -301,8 +320,13 @@ class Layout {
       }
       this.space(CELL_PADDING);
       this.rule(this.y, LIGHT_RULE_GREY, 0.5, MARGIN, xs.at(-1) + columns.at(-1).width);
-    }
+    });
     this.tableHeader = null;
+  }
+
+  // Innehållets höjd på en ny sida, under sidhuvudet.
+  pageRoom() {
+    return this.contentTop - CONTENT_BOTTOM;
   }
 
   textCell(text, width, font = this.font.regular, size = BODY) {
@@ -365,16 +389,12 @@ function drawParties(layout, doc) {
   }
 }
 
-// Etikett och värde rad för rad. En rad utan värde (kreditfakturans hänvisning) står i halvfet.
+// Etikett och värde rad för rad.
 function drawHeaderFields(layout, header) {
   const labelWidth = 130;
   const valueX = MARGIN + labelWidth + COLUMN_GAP;
   const valueWidth = CONTENT_WIDTH - labelWidth - COLUMN_GAP;
   for (const [label, value] of header) {
-    if (value === '') {
-      layout.paragraph(label, { font: layout.font.semibold });
-      continue;
-    }
     const labels = layout.wrap(label, layout.font.regular, BODY, labelWidth);
     const values = layout.wrap(value, layout.font.semibold, BODY, valueWidth);
     for (let i = 0; i < Math.max(labels.length, values.length); i++) {
@@ -469,7 +489,7 @@ function drawSpecification(layout, rows) {
     layout.textCell(row.hours, 44),
     notesCell(layout, row.notes, notesWidth),
   ]);
-  layout.table(columns, cells);
+  layout.table(columns, cells, { continued: (index) => `${rows[index].date} (forts.)` });
 }
 
 // Punkter med indrag per nivå. Fortsättningsrader linjerar med punktens text.

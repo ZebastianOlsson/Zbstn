@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { buildInvoiceDocument } from '../../js/core/invoiceDocument.js';
 import { renderInvoicePdf, FONT_FILES } from '../../js/pdf/render.js';
 import { issuedInput, draftInput, creditInput } from './invoiceFixtures.js';
@@ -112,21 +113,57 @@ test('PDF innehåller fakturans texter och å, ä, ö', async () => {
 test('kreditfakturan visar hänvisning och belopp att återfå', async () => {
   const { path } = await render(creditInput());
   const text = pdfText(path);
-  for (const needle of ['Kreditfaktura', 'Kreditfaktura för faktura nr 3', 'Krediterar faktura nr', 'Att återfå', '-9 375,00 kr', '-7,5 h']) {
+  for (const needle of ['Kreditfaktura', 'Krediterar faktura nr', 'Att återfå', '-9 375,00 kr', '-7,5 h']) {
     assert.ok(text.includes(normalize(needle)), `saknar "${needle}"`);
   }
-  for (const absent of ['Förfallodatum', 'Betalningsvillkor', 'referens vid betalning', 'Specifikation']) {
+  for (const absent of ['Kreditfaktura för', 'Förfallodatum', 'Betalningsvillkor', 'referens vid betalning', 'Specifikation']) {
     assert.ok(!text.includes(absent), `ska inte ha "${absent}"`);
   }
   assert.equal(pageCount(path), 1);
   assertNothingClipped(path);
 });
 
-// Antal ljusgrå bildpunkter (vattenstämpelns gråton) när sidan ritas i låg upplösning.
-function lightGreyPixels(path, page) {
-  const pgm = execFileSync('pdftoppm', ['-gray', '-r', '20', '-f', String(page), '-l', String(page), path]);
-  const header = /^P5\s+\d+\s+\d+\s+\d+\s/.exec(pgm.toString('latin1'))[0];
-  return pgm.subarray(header.length).filter((v) => v >= 226 && v <= 233).length;
+// Text som ritas roterad och med grå fyllning, per sida, läst ur sidornas innehållsströmmar.
+// Glyferna avkodas med typsnittets ToUnicode-tabell. Bygger på hur pdf-lib skriver strömmarna.
+async function rotatedGreyTexts(bytes) {
+  const { PDFDocument, PDFArray, PDFName } = PDFLib;
+  const pdf = await PDFDocument.load(bytes);
+  const decode = (stream) => {
+    const filter = stream.dict.get(PDFName.of('Filter'));
+    return (filter ? inflateSync(stream.contents) : Buffer.from(stream.contents)).toString('latin1');
+  };
+  const toUnicode = new Map();
+  const cmapFor = (fontDict) => {
+    const ref = fontDict.get(PDFName.of('ToUnicode'));
+    if (!toUnicode.has(ref)) {
+      const map = new Map();
+      for (const [, cid, unicode] of decode(pdf.context.lookup(ref)).matchAll(/<([0-9A-F]{4})> <([0-9A-F]+)>/gi)) {
+        map.set(cid.toUpperCase(), String.fromCodePoint(...unicode.match(/.{4}/g).map((h) => Number.parseInt(h, 16))));
+      }
+      toUnicode.set(ref, map);
+    }
+    return toUnicode.get(ref);
+  };
+  return pdf.getPages().map((page) => {
+    const contents = page.node.Contents();
+    const streams = contents instanceof PDFArray ? contents.asArray().map((r) => pdf.context.lookup(r)) : [contents];
+    const fonts = page.node.Resources().lookup(PDFName.of('Font'));
+    const found = [];
+    for (const block of streams.map(decode).join('\n').split('BT\n').slice(1)) {
+      const text = block.split('ET\n')[0];
+      const grey = /^([\d.]+) g$/m.exec(text);
+      const font = /^\/(\S+) [\d.]+ Tf$/m.exec(text);
+      const matrix = /^(\S+) (\S+) (\S+) (\S+) \S+ \S+ Tm$/m.exec(text);
+      const glyphs = /^<([0-9A-F]*)> Tj$/mi.exec(text);
+      if (!grey || !font || !matrix || !glyphs) continue;
+      const level = Number(grey[1]);
+      const rotated = Number(matrix[2]) !== 0 || Number(matrix[3]) !== 0;
+      if (!rotated || level <= 0 || level >= 1) continue;
+      const map = cmapFor(pdf.context.lookup(fonts.get(PDFName.of(font[1]))));
+      found.push(glyphs[1].toUpperCase().match(/.{4}/g).map((cid) => map.get(cid) ?? '?').join(''));
+    }
+    return found;
+  });
 }
 
 test('utkastet är märkt UTKAST', async () => {
@@ -134,11 +171,12 @@ test('utkastet är märkt UTKAST', async () => {
   const issued = await render(issuedInput());
   const pages = pageCount(draft.path);
   assert.equal(pages, 2);
+  // Den diagonala stämpeln: roterad text i grått på varje sida, aldrig på en utfärdad faktura.
+  assert.deepEqual(await rotatedGreyTexts(draft.bytes), Array(pages).fill(['UTKAST']));
+  assert.deepEqual((await rotatedGreyTexts(issued.bytes)).flat(), []);
+  // Den vågräta märkningen i sidfoten går att läsa ut som text.
   for (let page = 1; page <= pages; page++) {
-    // Den diagonala stämpeln går inte att läsa ut som text, så den syns som ljusgrå yta;
-    // den vågräta märkningen i sidfoten går att läsa.
     assert.ok(pdfText(draft.path, page).includes('UTKAST'), `sida ${page} saknar UTKAST`);
-    assert.ok(lightGreyPixels(draft.path, page) > lightGreyPixels(issued.path, page) + 500, `sida ${page} saknar vattenstämpeln`);
   }
   assert.ok(pdfText(draft.path, 1).includes('Sätts vid utfärdande'));
 });
@@ -216,5 +254,34 @@ test('lång text radbryts inom sin kolumn', async () => {
   const { path } = await render(input);
   const text = pdfText(path);
   assert.ok(text.includes('En andra rad i anteckningen.'));
+  assertNothingClipped(path);
+});
+
+test('rubrikraden står aldrig ensam längst ned på en sida', async () => {
+  const long = 'Mycket lång text som måste radbrytas för att inte hamna utanför sidan eller i en annan kolumn';
+  for (let rows = 26; rows <= 32; rows++) {
+    const input = issuedInput();
+    input.invoice.customer_snapshot.address = Array.from({ length: rows }, (_, i) => `Rad ${i + 1}`).join('\n');
+    input.lines[0].description = `FÖRSTA ${long} ${long} ${long}`;
+    const { path } = await render(input);
+    for (let page = 1; page <= pageCount(path); page++) {
+      const text = pdfText(path, page);
+      if (text.includes('Beskrivning')) assert.ok(text.includes('FÖRSTA'), `${rows} adressrader: sida ${page} har bara rubrikraden`);
+    }
+  }
+});
+
+test('en specifikationsrad som bryts visar datumet på nästa sida', async () => {
+  const input = issuedInput();
+  input.specification[0].notes = Array.from({ length: 80 }, (_, i) => `- Punkt ${i + 1} i en mycket lång dag`).join('\n');
+  const { path } = await render(input);
+  const pages = pageCount(path);
+  assert.ok(pages >= 3, `förväntade minst tre sidor, fick ${pages}`);
+  assert.ok(!pdfText(path, 2).includes('(forts.)'));
+  for (let page = 3; page <= pages; page++) {
+    const text = pdfText(path, page);
+    assert.ok(text.includes('2026-11-03 (forts.)'), `sida ${page} saknar "2026-11-03 (forts.)"`);
+  }
+  assert.ok(pdfText(path, pages).includes('Punkt 80'));
   assertNothingClipped(path);
 });

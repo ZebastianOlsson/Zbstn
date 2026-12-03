@@ -108,7 +108,6 @@ test('kreditfaktura: titel, hänvisning, inga betalningsrader, ingen specifikati
   assert.equal(doc.title, 'Kreditfaktura');
   assert.equal(doc.isDraft, false);
   assert.deepEqual(doc.header, [
-    ['Kreditfaktura för faktura nr 3', ''],
     ['Fakturanummer', '8'],
     ['Fakturadatum', '2026-12-10'],
     ['Krediterar faktura nr', '3'],

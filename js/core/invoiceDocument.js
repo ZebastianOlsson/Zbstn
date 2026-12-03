@@ -114,10 +114,12 @@ export function buildInvoiceDocument({ invoice, lines, specification, settings, 
 
   const header = [];
   if (isCredit) {
-    const original = String(creditsNumber ?? invoice.credits_number);
-    header.push([`Kreditfaktura för faktura nr ${original}`, '']);
-    header.push(['Fakturanummer', numberText ?? DRAFT_NUMBER], ['Fakturadatum', invoiceDate]);
-    header.push(['Krediterar faktura nr', original]);
+    // Titeln säger redan Kreditfaktura; hänvisningen är den obligatoriska kopplingen till originalet.
+    header.push(
+      ['Fakturanummer', numberText ?? DRAFT_NUMBER],
+      ['Fakturadatum', invoiceDate],
+      ['Krediterar faktura nr', String(creditsNumber ?? invoice.credits_number)],
+    );
   } else {
     const due = isDraft ? dueDate(today, customer.payment_terms_days) : invoice.due_date;
     header.push(
