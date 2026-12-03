@@ -43,7 +43,10 @@ test('skapa kund skickar öre och dagar', async (t) => {
   const [post] = writes(app);
   assert.equal(post.method, 'POST');
   assert.match(post.path, /^\/rest\/v1\/customers/);
-  assert.deepEqual(post.body, { name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30 });
+  assert.deepEqual(post.body, {
+    name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30,
+    org_number: null, vat_number: null, address: null, reference: null, email: null,
+  });
   assert.deepEqual(app.errors, []);
 });
 
@@ -158,7 +161,10 @@ test('redigering skickar ändrade fält och inaktiva kunder ligger under Inaktiv
   await waitUntil(() => writes(app).length === 1);
   const [patch] = writes(app);
   assert.match(patch.path, /^\/rest\/v1\/customers\?id=eq\.1/);
-  assert.deepEqual(patch.body, { name: 'Kund AB', hourly_rate_ore: 130000, payment_terms_days: 30, is_active: true });
+  assert.deepEqual(patch.body, {
+    name: 'Kund AB', hourly_rate_ore: 130000, payment_terms_days: 30, is_active: true,
+    org_number: null, vat_number: null, address: null, reference: null, email: null,
+  });
   assert.deepEqual(app.errors, []);
 });
 
@@ -216,4 +222,102 @@ test('kund som görs inaktiv flyttas under Inaktiva', async (t) => {
   await card.getByRole('button', { name: 'Spara' }).first().click();
   await page.getByRole('heading', { name: 'Inaktiva' }).waitFor();
   assert.deepEqual(app.errors, []);
+});
+
+// ---- Fakturauppgifter ----
+
+const MISSING = 'Adress saknas – krävs för att fakturera';
+const ADDRESS = 'Exempelgatan 1\n123 45 Exempelstad';
+
+test('kund utan adress markeras', async (t) => {
+  const withAddress = { ...CUSTOMER, id: 2, name: 'Annan Kund AB', address: ADDRESS };
+  const blank = { ...CUSTOMER, id: 3, name: 'Tredje Kund AB', address: ' \n ' };
+  const app = await open(t, {
+    customers: [CUSTOMER, withAddress, blank],
+    projects: [LOPANDE],
+    patch: (req) => ({ json: [{ ...CUSTOMER, ...req.body }] }),
+  });
+  const { page } = app;
+  const cardA = page.getByRole('region', { name: 'Kund AB', exact: true });
+  const cardB = page.getByRole('region', { name: 'Annan Kund AB' });
+  const cardC = page.getByRole('region', { name: 'Tredje Kund AB' });
+  await cardA.getByText(MISSING).waitFor();
+  await cardC.getByText(MISSING).waitFor();
+  assert.equal(await cardB.getByText(MISSING).count(), 0);
+  assert.equal(await cardB.getByLabel('Adress').inputValue(), ADDRESS);
+
+  // Adressen sparas: markeringen försvinner.
+  await cardA.getByLabel('Adress').fill(' Kundvägen 2 \n123 45 Exempelstad\n');
+  await cardA.getByRole('button', { name: 'Spara' }).first().click();
+  await cardA.getByText(MISSING).waitFor({ state: 'detached' });
+  assert.equal(await cardA.getByLabel('Adress').inputValue(), 'Kundvägen 2\n123 45 Exempelstad');
+  assert.deepEqual(app.errors, []);
+});
+
+test('fakturauppgifter på kunden sparas trimmade och tomma som null', async (t) => {
+  const saved = { ...CUSTOMER, org_number: '000000-0000', vat_number: 'SE000000000001', address: ADDRESS, reference: 'Kund Kundsson', email: 'kund@example.com' };
+  const app = await open(t, {
+    customers: [saved], projects: [LOPANDE],
+    patch: (req) => ({ json: [{ ...saved, ...req.body }] }),
+  });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  assert.equal(await card.getByLabel('Organisationsnummer').inputValue(), '000000-0000');
+  assert.equal(await card.getByLabel('Er referens').inputValue(), 'Kund Kundsson');
+  await card.getByLabel('Organisationsnummer').fill(' 000000-0001 ');
+  await card.getByLabel('Momsregistreringsnummer').fill('  ');
+  await card.getByLabel('Adress').fill('\n Exempelgatan 1 \n 123 45 Exempelstad ');
+  await card.getByLabel('Er referens').fill('');
+  await card.getByLabel('E-post').fill(' kund@example.com ');
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await waitUntil(() => writes(app).length === 1);
+  const [patch] = writes(app);
+  assert.deepEqual(patch.body, {
+    name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30, is_active: true,
+    org_number: '000000-0001', vat_number: null, address: ADDRESS, reference: null, email: 'kund@example.com',
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === '000000-0001'));
+  assert.equal(await card.getByLabel('Momsregistreringsnummer').inputValue(), '');
+  assert.deepEqual(app.errors, []);
+});
+
+test('ny kund kan få fakturauppgifter direkt', async (t) => {
+  let created = false;
+  const app = await open(t, {
+    post: (req) => { created = true; return { status: 201, json: [{ ...CUSTOMER, ...req.body }] }; },
+  });
+  app.requests.length = 0;
+  const form = app.page.locator('form', { hasText: 'Ny kund' });
+  await form.getByLabel('Namn').fill('Kund AB');
+  await form.getByLabel('Timpris (kr)').fill('1 250');
+  await form.getByLabel('Adress').fill(' Exempelgatan 1\n123 45 Exempelstad ');
+  await form.getByLabel('Er referens').fill(' Kund Kundsson ');
+  await form.getByRole('button', { name: 'Lägg till kund' }).click();
+  await waitUntil(() => created);
+  const [post] = writes(app);
+  assert.deepEqual(post.body, {
+    name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30,
+    org_number: null, vat_number: null, address: ADDRESS, reference: 'Kund Kundsson', email: null,
+  });
+  // Formuläret töms för nästa kund.
+  await app.page.getByRole('region', { name: 'Kund AB' }).waitFor();
+  assert.equal(await form.getByLabel('Adress').inputValue(), '');
+  assert.equal(await form.getByLabel('Er referens').inputValue(), '');
+  assert.deepEqual(app.errors, []);
+});
+
+test('misslyckat sparande behåller fakturauppgifterna', async (t) => {
+  const app = await open(t, {
+    customers: [CUSTOMER], projects: [LOPANDE],
+    patch: () => ({ status: 500, json: { message: 'x' } }),
+  });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  await card.getByLabel('Adress').fill('Exempelgatan 1');
+  await card.getByLabel('E-post').fill('kund@example.com');
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await card.getByRole('alert').filter({ hasText: 'Något gick fel. Försök igen.' }).waitFor();
+  assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 1');
+  assert.equal(await card.getByLabel('E-post').inputValue(), 'kund@example.com');
+  await card.getByText(MISSING).waitFor(); // markeringen följer det som är sparat
 });

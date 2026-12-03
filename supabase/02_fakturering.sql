@@ -300,8 +300,11 @@ $$;
 -- Före ändring av en tidpost på ett utkast: flyttas datumet utanför utkastets period, eller hör
 -- projektet till en annan kund, lämnar tidposten utkastet. Tidposter på utfärdade fakturor rörs
 -- inte här. Appens UPDATE nämner aldrig invoice_id; kolumnrättigheter gäller satsen, inte
--- ändringar som triggern gör. Fakturan läses "for share", så att en samtidig update_draft eller
--- issue_invoice antingen ser ändringen eller väntar på den. Låset kräver egen behörighet.
+-- ändringar som triggern gör. Fakturan läses "for no key update", så att en samtidig update_draft
+-- eller issue_invoice antingen ser ändringen eller väntar på den. Det är samma slags lås som
+-- ombyggnaden av utkastet sedan behöver, så två samtidiga ändringar på samma utkast väntar på
+-- varandra här i stället för att låsa varandra (ett delat lås gav dödläge). Låset kräver egen
+-- behörighet.
 create or replace function public.time_entries_leave_draft() returns trigger
 language plpgsql
 security definer
@@ -316,7 +319,7 @@ begin
   select i.* into v_inv
   from public.invoices i
   where i.id = new.invoice_id and i.owner_id = new.owner_id
-  for share;
+  for no key update;
   if found and v_inv.status = 'draft' and (
     new.date not between v_inv.period_from and v_inv.period_to
     or not exists (select 1 from public.projects p where p.id = new.project_id and p.customer_id = v_inv.customer_id)
@@ -1245,6 +1248,36 @@ begin
 end
 $$;
 
+-- Ändrar nästa fakturanummer, bara innan ägaren har någon numrerad faktura (kreditfakturor
+-- räknas). Inställningsraden skapas om den saknas och låses, samma lås som issue_invoice och
+-- credit_invoice tar, så ingen numrerar medan numret ändras.
+create or replace function public.set_next_invoice_number(p_number bigint) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := auth.uid();
+begin
+  if v_owner is null then
+    raise exception using errcode = '42501', message = 'Inte inloggad.';
+  end if;
+
+  insert into public.company_settings (owner_id) values (v_owner) on conflict (owner_id) do nothing;
+  perform 1 from public.company_settings s where s.owner_id = v_owner for update;
+
+  if exists (select 1 from public.invoices i where i.owner_id = v_owner and i.number is not null) then
+    raise exception using errcode = 'ZB400',
+      message = 'Nästa fakturanummer kan inte ändras efter att den första fakturan har utfärdats.';
+  end if;
+  if p_number is null or p_number < 1 then
+    raise exception using errcode = 'ZB400', message = 'Fakturanumret måste vara 1 eller högre.';
+  end if;
+
+  update public.company_settings s set next_invoice_number = p_number where s.owner_id = v_owner;
+end
+$$;
+
 -- Låser en kreditfaktura vars original är betalt. Annars finns inget att återbetala.
 create or replace function public.zb_lock_refund(p_owner uuid, p_credit_id bigint) returns public.invoices
 language plpgsql
@@ -1321,6 +1354,16 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('fakturor', 'fakturor', false, 5242880, '{application/pdf}')
 on conflict (id) do nothing;
 
+-- En ficka med samma namn som gjorts för hand kan vara offentlig. Då skulle vem som helst med
+-- länken kunna läsa fakturorna, så körningen stoppas tills ägaren har gjort den privat.
+do $$
+begin
+  if exists (select 1 from storage.buckets b where b.id = 'fakturor' and b.public) then
+    raise exception 'Lagringsfickan fakturor är offentlig. Gör den privat i Supabase (Storage → fakturor → Edit bucket → stäng av Public bucket) och kör sedan filen igen.';
+  end if;
+end
+$$;
+
 drop policy if exists fakturor_select_own on storage.objects;
 create policy fakturor_select_own on storage.objects for select to authenticated
   using (bucket_id = 'fakturor' and (storage.foldername(name))[1] = (select auth.uid())::text);
@@ -1349,7 +1392,8 @@ revoke execute on function
   public.unmark_paid(bigint),
   public.credit_invoice(bigint, date),
   public.mark_refunded(bigint, date),
-  public.unmark_refunded(bigint)
+  public.unmark_refunded(bigint),
+  public.set_next_invoice_number(bigint)
 from public, anon, authenticated;
 
 grant execute on function
@@ -1360,5 +1404,6 @@ grant execute on function
   public.unmark_paid(bigint),
   public.credit_invoice(bigint, date),
   public.mark_refunded(bigint, date),
-  public.unmark_refunded(bigint)
+  public.unmark_refunded(bigint),
+  public.set_next_invoice_number(bigint)
 to authenticated;

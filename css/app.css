@@ -217,6 +217,10 @@ a { color: var(--zb-green); }
   align-items: end;
 }
 .zb-customers__project { padding-top: 0.75rem; border-top: 1px solid var(--zb-border); }
+/* Fakturauppgifterna har långa etiketter (MOMSREGISTRERINGSNUMMER) och får bredare kolumner. */
+.zb-customers__invoice { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.zb-customers__wide { grid-column: 1 / -1; }
+.zb-customers__missing { margin: 0; }
 .zb-field--check { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 0.5rem; }
 .zb-field--check input { width: auto; accent-color: var(--zb-green); }
 
@@ -423,3 +427,7 @@ a { color: var(--zb-green); }
 .zb-settings__card .zb-form__actions { margin-top: 0.25rem; }
 .zb-settings__status { margin: 0; color: var(--zb-text-muted); }
 .zb-settings__status:empty { display: none; }
+.zb-settings__fields { display: grid; gap: 0.9rem; }
+.zb-settings__sub { display: grid; gap: 0.9rem; padding-top: 1rem; border-top: 1px solid var(--zb-border); }
+.zb-settings__note { margin: 0; color: var(--zb-text-muted); font-size: var(--zb-size-small); }
+.zb-settings__number { font-weight: 600; }

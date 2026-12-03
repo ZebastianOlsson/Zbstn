@@ -1,8 +1,10 @@
-// Inställningar: standardtimpris och säkerhetskopia.
+// Inställningar: bolagets uppgifter, betalning och nästa fakturanummer, standardtimpris och säkerhetskopia.
 // Efter en lyckad säkerhetskopia skickar vyn händelsen BACKUP_DONE_EVENT på window (detail: { lastBackupAt }),
 // så att appens påminnelse försvinner utan omladdning.
 import { h, busy, showError, clearError, errorText } from '../ui.js';
+import { ApiError } from '../api.js';
 import { priceField, parsePrice } from './price.js';
+import { textValue, multilineValue, fieldText } from './fields.js';
 import { BACKUP_TABLES, buildBackup, backupFileName, localDateOf } from '../core/backup.js';
 
 export const BACKUP_DONE_EVENT = 'zb:backup-done';
@@ -12,17 +14,185 @@ const PRICE_ERROR = 'Skriv timpriset i kronor, t.ex. 1 000.';
 const ORDER = { company_settings: 'owner_id' };
 const NO_BACKUP = 'Ingen kopia ännu.';
 
+const NUMBER_ERROR = 'Fakturanumret måste vara 1 eller högre.';
+const NUMBER_LOCKED = 'Nästa fakturanummer kan inte ändras efter att den första fakturan har utfärdats.';
+const NUMBER_LOCKED_NOTE = 'Numret följer serien och kan inte ändras.';
+
+// Fälten i korten Bolaget och Betalning. kind: 'text' (standard), 'multiline' (textruta) eller 'check'.
+const COMPANY_FIELDS = [
+  { column: 'name', label: 'Bolagets namn' },
+  { column: 'org_number', label: 'Organisationsnummer' },
+  { column: 'vat_number', label: 'Momsregistreringsnummer' },
+  { column: 'address', label: 'Adress', kind: 'multiline' },
+  { column: 'seat', label: 'Säte' },
+  { column: 'f_tax_approved', label: 'Godkänd för F-skatt', kind: 'check' },
+  { column: 'email', label: 'E-post', inputmode: 'email' },
+  { column: 'phone', label: 'Telefon', inputmode: 'tel' },
+];
+const PAYMENT_FIELDS = [
+  { column: 'bank_name', label: 'Bank' },
+  { column: 'clearing_number', label: 'Clearingnummer', inputmode: 'numeric' },
+  { column: 'account_number', label: 'Kontonummer', inputmode: 'numeric' },
+  { column: 'bankgiro', label: 'Bankgiro' },
+  { column: 'iban', label: 'IBAN' },
+  { column: 'bic', label: 'BIC' },
+  { column: 'invoice_footer', label: 'Sidfotstext på fakturan', kind: 'multiline' },
+];
+const COLUMNS = ['default_hourly_rate_ore', 'last_backup_at', ...COMPANY_FIELDS.map((f) => f.column),
+  ...PAYMENT_FIELDS.map((f) => f.column), 'next_invoice_number'];
+
 const backupText = (lastBackupAt) => (lastBackupAt ? `Senaste kopian: ${localDateOf(lastBackupAt)}` : NO_BACKUP);
 
 /** ctx = { api, setLeaveGuard, today } */
 export async function render(el, { api, setLeaveGuard, today }) {
   el.replaceChildren(h('h1', { class: 'zb-h2' }, 'Inställningar'));
-  const [settings] = await api.selectAll('company_settings', 'select=default_hourly_rate_ore,last_backup_at&order=owner_id');
-  el.append(rateCard(api, setLeaveGuard, settings?.default_hourly_rate_ore ?? null),
-    backupCard(api, today, settings?.last_backup_at ?? null));
+  const [[settings], numbered] = await Promise.all([
+    api.selectAll('company_settings', `select=${COLUMNS.join(',')}&order=owner_id`),
+    api.select('invoices', 'select=id&number=not.is.null&limit=1'),
+  ]);
+  const values = settings ?? {};
+  // Varje kort lägger till en funktion som svarar true när kortet har osparade ändringar.
+  const unsaved = [];
+  const company = detailsForm(api, unsaved, COMPANY_FIELDS, 'Spara bolagsuppgifter', 'Bolagsuppgifterna är sparade.', values);
+  const payment = detailsForm(api, unsaved, PAYMENT_FIELDS, 'Spara betalningsuppgifter', 'Betalningsuppgifterna är sparade.', values);
+  const number = numberPart(api, unsaved, values.next_invoice_number ?? 1, numbered.length > 0);
+  el.append(
+    card('installningar-bolaget', 'Bolaget', 'Uppgifterna står på dina fakturor.', company),
+    card('installningar-betalning', 'Betalning', 'Så betalar kunden. Fyll i clearing- och kontonummer, bankgiro eller IBAN och BIC.',
+      payment, number),
+    rateCard(api, unsaved, values.default_hourly_rate_ore ?? null),
+    backupCard(api, today, values.last_backup_at ?? null));
+  setLeaveGuard(() => unsaved.some((isUnsaved) => isUnsaved()));
 }
 
-function rateCard(api, setLeaveGuard, savedRate) {
+let nextId = 0;
+
+function card(id, title, intro, ...parts) {
+  return h('section', { class: 'zb-card zb-settings__card', 'aria-labelledby': `${id}-rubrik` },
+    h('h2', { class: 'zb-h3', id: `${id}-rubrik` }, title),
+    h('p', { class: 'zb-body' }, intro),
+    ...parts);
+}
+
+/** Ett inmatningsfält med etikett. Svarar { el, input, read(), show(value) }. */
+function detailsField(f, value) {
+  const id = `installningar-${f.column}-${nextId++}`;
+  if (f.kind === 'check') {
+    const input = h('input', { type: 'checkbox', id, name: f.column, checked: Boolean(value) });
+    return {
+      el: h('div', { class: 'zb-field zb-field--check' }, input, h('label', { for: id }, f.label)),
+      input, read: () => input.checked, raw: () => input.checked, show: (v) => { input.checked = Boolean(v); },
+    };
+  }
+  const multiline = f.kind === 'multiline';
+  const input = multiline
+    ? h('textarea', { id, name: f.column, rows: 3, value: fieldText(value) })
+    : h('input', { type: 'text', id, name: f.column, inputmode: f.inputmode, value: fieldText(value) });
+  return {
+    el: h('div', { class: 'zb-field' }, h('label', { for: id }, f.label), input),
+    input, read: () => (multiline ? multilineValue : textValue)(input.value), raw: () => input.value,
+    show: (v) => { input.value = fieldText(v); },
+  };
+}
+
+/**
+ * Formulär för en grupp kolumner i company_settings. Sparar med upsert och skickar bara gruppens kolumner.
+ * Tomma fält sparas som null.
+ */
+function detailsForm(api, unsaved, fields, buttonText, doneText, values) {
+  const items = fields.map((f) => ({ f, ...detailsField(f, values[f.column] ?? null) }));
+  let saved = Object.fromEntries(items.map(({ f, read }) => [f.column, read()]));
+  const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, buttonText);
+  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const form = h('form', { class: 'zb-form', onsubmit: async (event) => {
+    event.preventDefault();
+    clearError(form);
+    status.textContent = '';
+    const row = Object.fromEntries(items.map(({ f, read }) => [f.column, read()]));
+    const sent = items.map(({ raw }) => raw());
+    let rows;
+    try {
+      rows = await busy(button, () => api.upsert('company_settings', row));
+    } catch (err) {
+      return void showError(form, errorText(err)); // texten ligger kvar i fälten
+    }
+    const stored = rows?.[0] ?? {};
+    saved = Object.fromEntries(items.map(({ f }) => [f.column, f.column in stored ? stored[f.column] : row[f.column]]));
+    // Fälten visar det sparade, utom där ägaren hunnit skriva något nytt medan det sparades.
+    items.forEach(({ f, raw, show }, i) => { if (raw() === sent[i]) show(saved[f.column]); });
+    status.textContent = doneText;
+  } },
+  h('div', { class: 'zb-settings__fields' }, items.map((item) => item.el)),
+  h('div', { class: 'zb-form__actions' }, button),
+  status);
+  unsaved.push(() => items.some(({ f, read }) => read() !== saved[f.column]));
+  return form;
+}
+
+/** Nästa fakturanummer: ett eget formulär som sparar med RPC:n, eller bara text när numret följer serien. */
+function numberPart(api, unsaved, next, locked) {
+  const part = h('div', { class: 'zb-settings__sub' });
+  let input = null;
+  let savedText = String(next);
+
+  function showLocked(number) {
+    input = null;
+    part.replaceChildren(
+      h('div', { class: 'zb-field' },
+        h('span', { class: 'zb-label' }, 'Nästa fakturanummer'),
+        number == null ? null : h('span', { class: 'zb-body zb-settings__number' }, String(number))),
+      h('p', { class: 'zb-body zb-settings__note' }, NUMBER_LOCKED_NOTE));
+  }
+
+  function showEditable() {
+    const id = `installningar-nummer-${nextId++}`;
+    const field = h('input', { type: 'text', id, name: 'next_invoice_number', inputmode: 'numeric', value: savedText });
+    input = field;
+    const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--ghost' }, 'Spara fakturanummer');
+    const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+    const form = h('form', { class: 'zb-form', onsubmit: async (event) => {
+      event.preventDefault();
+      clearError(part);
+      status.textContent = '';
+      const text = field.value.trim();
+      const number = /^[0-9]+$/.test(text) ? Number(text) : 0;
+      if (!(number >= 1 && Number.isSafeInteger(number))) return void showError(part, NUMBER_ERROR);
+      try {
+        await busy(button, () => api.rpc('set_next_invoice_number', { p_number: number }));
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'ZB400' && err.message === NUMBER_LOCKED) {
+          showLocked(await currentNumber(api));
+        }
+        return void showError(part, errorText(err)); // texten ligger kvar i fältet
+      }
+      savedText = String(number);
+      if (field.value.trim() === text) field.value = savedText;
+      status.textContent = 'Nästa fakturanummer är sparat.';
+    } },
+    h('div', { class: 'zb-field' }, h('label', { for: id }, 'Nästa fakturanummer'), field),
+    h('p', { class: 'zb-body zb-settings__note' }, 'Kan ändras tills den första fakturan är utfärdad.'),
+    h('div', { class: 'zb-form__actions' }, button),
+    status);
+    part.replaceChildren(form);
+  }
+
+  if (locked) showLocked(next);
+  else showEditable();
+  unsaved.push(() => input !== null && input.value.trim() !== savedText);
+  return part;
+}
+
+/** Nästa fakturanummer som det är nu (fakturor kan ha utfärdats sedan sidan visades), eller null. */
+async function currentNumber(api) {
+  try {
+    const [row] = await api.select('company_settings', 'select=next_invoice_number');
+    return row?.next_invoice_number ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function rateCard(api, unsaved, savedRate) {
   let savedText = priceField(savedRate);
   const input = h('input', { type: 'text', id: 'installningar-timpris', name: 'rate', inputmode: 'decimal', value: savedText });
   const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Spara timpris');
@@ -48,7 +218,7 @@ function rateCard(api, setLeaveGuard, savedRate) {
   h('div', { class: 'zb-field' }, h('label', { for: 'installningar-timpris' }, 'Standardtimpris (kr per timme)'), input),
   h('div', { class: 'zb-form__actions' }, button),
   status);
-  setLeaveGuard(() => input.value.trim() !== savedText);
+  unsaved.push(() => input.value.trim() !== savedText);
   return form;
 }
 

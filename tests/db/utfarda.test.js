@@ -94,6 +94,7 @@ const unmarkPaid = (s, id) => s.q('select public.unmark_paid(p_invoice_id => $1)
 const markRefunded = (s, id, date) => s.q('select public.mark_refunded(p_credit_id => $1, p_date => $2::date)', [id, date]);
 const unmarkRefunded = (s, id) => s.q('select public.unmark_refunded(p_credit_id => $1)', [id]);
 const setPdf = (s, id, path) => s.q('select public.set_invoice_pdf(p_invoice_id => $1, p_path => $2)', [id, path]);
+const setNext = (s, n) => s.q('select public.set_next_invoice_number(p_number => $1)', [n]);
 
 async function invoice(id) {
   const { rows: [inv] } = await db.admin.query(
@@ -652,6 +653,7 @@ test('anon och utan inloggning vägrar, och klienten når inte de interna funkti
     await assert.rejects(markRefunded(s, id, '2026-12-10'), expected);
     await assert.rejects(unmarkRefunded(s, id), expected);
     await assert.rejects(setPdf(s, id, 'x.pdf'), expected);
+    await assert.rejects(setNext(s, 5), expected);
   }
   for (const fn of [
     "zb_blank('x')",
@@ -691,4 +693,119 @@ test('lagringsregler: A kan bara läsa och skriva under sin egen mapp', async ()
   assert.deepEqual(await A().q('delete from storage.objects returning name'), []);
   const { rows } = await db.admin.query('select name from storage.objects order by name');
   assert.deepEqual(rows.map((r) => r.name), [`${USER_A}/faktura-1.pdf`, `${USER_B}/faktura-1.pdf`].sort());
+});
+
+// En uppkoppling som den inloggade A, i en öppen transaktion.
+async function beginAsA() {
+  const c = await db.connection();
+  await c.query('begin');
+  await c.query('set local role authenticated');
+  await c.query("select set_config('request.jwt.claim.sub', $1, true)", [USER_A]);
+  return c;
+}
+
+// Väntar tills uppkopplingen (pid) står och väntar på ett lås.
+async function waitForLock(pid) {
+  for (let i = 0; ; i++) {
+    const { rows: [r] } = await db.admin.query('select wait_event_type from pg_stat_activity where pid = $1', [pid]);
+    if (r?.wait_event_type === 'Lock') return;
+    if (i > 300) throw new Error('transaktionen väntade aldrig på låset');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const backendPid = async (c) => (await c.query('select pg_backend_pid() as pid')).rows[0].pid;
+
+test('nästa fakturanummer låst efter första fakturan', async () => {
+  await company();
+  const { customerId, entries } = await setup();
+  // Före första fakturan går numret att ändra, och utfärdandet använder det.
+  await setNext(A(), 100);
+  assert.equal(await nextNumber(), 100);
+  await setNext(A(), 42);
+  assert.equal(await nextNumber(), 42);
+  const id = await createDraft(A(), customerId, entries);
+  assert.equal(await issue(A(), id), 42);
+  assert.equal(await nextNumber(), 43);
+
+  const locked = zb('Nästa fakturanummer kan inte ändras efter att den första fakturan har utfärdats.');
+  await assert.rejects(setNext(A(), 200), locked);
+  await assert.rejects(setNext(A(), 43), locked);
+  assert.equal(await nextNumber(), 43);
+
+  // Kreditfakturor räknas också: numret förblir låst.
+  await credit(A(), id, '2026-12-06');
+  await assert.rejects(setNext(A(), 1), locked);
+  assert.equal(await nextNumber(), 44);
+});
+
+test('nästa fakturanummer under 1 vägras', async () => {
+  await company();
+  await setNext(A(), 7);
+  for (const bad of [0, -5, null]) {
+    await assert.rejects(setNext(A(), bad), zb('Fakturanumret måste vara 1 eller högre.'), String(bad));
+  }
+  assert.equal(await nextNumber(), 7);
+  await setNext(A(), 1);
+  assert.equal(await nextNumber(), 1);
+});
+
+test('nästa fakturanummer: B påverkar inte A', async () => {
+  await company();
+  const { customerId, entries } = await setup();
+  // B har ingen inställningsrad än: den skapas med numret.
+  await setNext(B(), 50);
+  assert.equal(await nextNumber(USER_B), 50);
+  assert.equal(await nextNumber(), 1);
+
+  const id = await createDraft(A(), customerId, entries);
+  assert.equal(await issue(A(), id), 1);
+  // A:s faktura låser inte B:s nummer, och B:s ändring rör inte A:s.
+  await setNext(B(), 60);
+  assert.equal(await nextNumber(USER_B), 60);
+  assert.equal(await nextNumber(), 2);
+  await assert.rejects(setNext(A(), 10),
+    zb('Nästa fakturanummer kan inte ändras efter att den första fakturan har utfärdats.'));
+});
+
+test('samtidig utfärdning och kreditering numreras i tur och ordning', async () => {
+  await company();
+  const { customerId, entries } = await setup();
+  const first = await createDraft(A(), customerId, [entries[0]]);
+  assert.equal(await issue(A(), first), 1);
+  const second = await createDraft(A(), customerId, [entries[1]]);
+
+  const c1 = await beginAsA();
+  const c2 = await beginAsA();
+  try {
+    const pid2 = await backendPid(c2); // före anropet: uppkopplingen kör en fråga i taget
+    const { rows: [issued] } = await c1.query(
+      "select public.issue_invoice($1, '2026-12-05'::date, '2027-01-04'::date) as n", [second]);
+    const crediting = c2.query("select public.credit_invoice($1, '2026-12-06'::date) as id", [first]);
+    // Krediteringen väntar på låset på inställningsraden tills utfärdandet är klart.
+    await waitForLock(pid2);
+    await c1.query('commit');
+    const { rows: [credited] } = await crediting;
+    await c2.query('commit');
+    assert.equal(Number(issued.n), 2);
+    assert.equal((await invoice(Number(credited.id))).number, 3);
+  } finally {
+    await c1.end();
+    await c2.end();
+  }
+  const { rows } = await db.admin.query('select number from invoices where number is not null order by number');
+  assert.deepEqual(rows.map((r) => Number(r.number)), [1, 2, 3]);
+  assert.equal(await nextNumber(), 4);
+});
+
+test('offentlig lagringsficka fakturor stoppar körningen', async () => {
+  await db.admin.query("update storage.buckets set public = true where id = 'fakturor'");
+  try {
+    await assert.rejects(db.apply('02_fakturering.sql'), {
+      message: 'Lagringsfickan fakturor är offentlig. Gör den privat i Supabase (Storage → fakturor → Edit bucket → stäng av Public bucket) och kör sedan filen igen.',
+    });
+  } finally {
+    await db.admin.query("update storage.buckets set public = false where id = 'fakturor'");
+  }
+  await db.apply('02_fakturering.sql');
 });

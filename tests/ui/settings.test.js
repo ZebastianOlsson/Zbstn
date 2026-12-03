@@ -229,3 +229,203 @@ test('fel när inställningarna läses stör inte appen och ger ingen påminnels
   assert.equal(await app.page.locator('#zb-main').count(), 1);
   assert.deepEqual(app.errors, []);
 });
+
+// ---- Bolaget, Betalning och nästa fakturanummer ----
+
+const companyCard = (page) => page.getByRole('region', { name: 'Bolaget' });
+const paymentCard = (page) => page.getByRole('region', { name: 'Betalning' });
+const LOCKED_NOTE = 'Numret följer serien och kan inte ändras.';
+const NUMBER_ERROR = 'Fakturanumret måste vara 1 eller högre.';
+const LOCKED_ERROR = 'Nästa fakturanummer kan inte ändras efter att den första fakturan har utfärdats.';
+
+const SAVED_COMPANY = {
+  default_hourly_rate_ore: 100000, last_backup_at: FRESH,
+  name: 'Exempelbolaget AB', org_number: '000000-0000', vat_number: 'SE000000000001',
+  address: 'Exempelgatan 1\n123 45 Exempelstad', seat: 'Exempelstad', f_tax_approved: true,
+  email: 'kund@example.com', phone: null,
+  bank_name: 'Exempelbanken', clearing_number: '1234', account_number: '0000000', bankgiro: '000-0000',
+  iban: null, bic: null, invoice_footer: 'Tack för uppdraget.', next_invoice_number: 8,
+};
+
+/** Svarar på upsert med det som skickades, som PostgREST gör. */
+const echo = (req) => ({ status: 201, json: [req.body] });
+const rpcRoute = (reply) => ({ method: 'POST', path: /^\/rest\/v1\/rpc\/set_next_invoice_number/, reply });
+const invoicesRoute = (rows) => ({ path: /^\/rest\/v1\/invoices\?/, reply: () => ({ json: rows }) });
+
+test('bolagsuppgifter sparas trimmade och tomma som null', async (t) => {
+  const app = await openSettings(t, { upsert: echo });
+  const { page } = app;
+  const card = companyCard(page);
+  await card.getByLabel('Bolagets namn').fill('  Exempelbolaget AB ');
+  await card.getByLabel('Organisationsnummer').fill('000000-0000');
+  await card.getByLabel('Momsregistreringsnummer').fill('   ');
+  await card.getByLabel('Adress').fill('\n  Exempelgatan 1  \n 123 45 Exempelstad \n\n');
+  await card.getByLabel('Säte').fill(' Exempelstad');
+  await card.getByLabel('Godkänd för F-skatt').check();
+  await card.getByRole('button', { name: 'Spara bolagsuppgifter' }).click();
+  await card.getByText('Bolagsuppgifterna är sparade.').waitFor();
+  const [post] = writes(app);
+  assert.match(post.path, /^\/rest\/v1\/company_settings/);
+  assert.equal(post.headers.prefer, 'return=representation,resolution=merge-duplicates');
+  assert.deepEqual(post.body, {
+    name: 'Exempelbolaget AB', org_number: '000000-0000', vat_number: null,
+    address: 'Exempelgatan 1\n123 45 Exempelstad', seat: 'Exempelstad', f_tax_approved: true,
+    email: null, phone: null,
+  });
+  // Fälten visar det som sparades.
+  assert.equal(await card.getByLabel('Bolagets namn').inputValue(), 'Exempelbolaget AB');
+  assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 1\n123 45 Exempelstad');
+  assert.deepEqual(app.errors, []);
+});
+
+test('betalningsuppgifter skickar bara sina kolumner', async (t) => {
+  const app = await openSettings(t, { upsert: echo });
+  const { page } = app;
+  const card = paymentCard(page);
+  await card.getByLabel('Bank', { exact: true }).fill('Exempelbanken ');
+  await card.getByLabel('Clearingnummer').fill(' 1234');
+  await card.getByLabel('Kontonummer').fill('0000000');
+  await card.getByLabel('Sidfotstext på fakturan').fill(' Tack för uppdraget. \r\n');
+  await card.getByRole('button', { name: 'Spara betalningsuppgifter' }).click();
+  await card.getByText('Betalningsuppgifterna är sparade.').waitFor();
+  const [post] = writes(app);
+  assert.deepEqual(post.body, {
+    bank_name: 'Exempelbanken', clearing_number: '1234', account_number: '0000000',
+    bankgiro: null, iban: null, bic: null, invoice_footer: 'Tack för uppdraget.',
+  });
+  assert.deepEqual(app.errors, []);
+});
+
+test('sparade bolags- och betalningsuppgifter förifylls', async (t) => {
+  const app = await openSettings(t, { settings: SAVED_COMPANY });
+  const { page } = app;
+  const company = companyCard(page);
+  assert.equal(await company.getByLabel('Bolagets namn').inputValue(), 'Exempelbolaget AB');
+  assert.equal(await company.getByLabel('Adress').inputValue(), 'Exempelgatan 1\n123 45 Exempelstad');
+  assert.equal(await company.getByLabel('Godkänd för F-skatt').isChecked(), true);
+  assert.equal(await company.getByLabel('E-post').inputValue(), 'kund@example.com');
+  assert.equal(await company.getByLabel('Telefon').inputValue(), '');
+  const payment = paymentCard(page);
+  assert.equal(await payment.getByLabel('Bankgiro').inputValue(), '000-0000');
+  assert.equal(await payment.getByLabel('IBAN').inputValue(), '');
+  assert.equal(await payment.getByLabel('Sidfotstext på fakturan').inputValue(), 'Tack för uppdraget.');
+  assert.equal(await payment.getByLabel('Nästa fakturanummer').inputValue(), '8');
+});
+
+test('misslyckat sparande av bolagsuppgifter behåller texten och visar felet', async (t) => {
+  const app = await openSettings(t, { settings: SAVED_COMPANY, upsert: () => ({ status: 500, json: { message: 'x' } }) });
+  const { page } = app;
+  const card = companyCard(page);
+  await card.getByLabel('Säte').fill('Annan ort');
+  await card.getByLabel('Godkänd för F-skatt').uncheck();
+  await card.getByRole('button', { name: 'Spara bolagsuppgifter' }).click();
+  await card.getByRole('alert').filter({ hasText: 'Något gick fel. Försök igen.' }).waitFor();
+  assert.equal(await card.getByLabel('Säte').inputValue(), 'Annan ort');
+  assert.equal(await card.getByLabel('Godkänd för F-skatt').isChecked(), false);
+  assert.equal(await card.getByRole('button', { name: 'Spara bolagsuppgifter' }).isEnabled(), true);
+  // Fortfarande osparat: appen frågar innan sidan lämnas.
+  await page.getByRole('link', { name: 'Kunder' }).click();
+  await page.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+});
+
+test('osparade bolags- och betalningsuppgifter frågar innan sidan lämnas', async (t) => {
+  for (const change of [
+    (page) => companyCard(page).getByLabel('Adress').fill('Exempelgatan 2'),
+    (page) => companyCard(page).getByLabel('Godkänd för F-skatt').uncheck(),
+    (page) => paymentCard(page).getByLabel('IBAN').fill('SE00 0000 0000 0000 0000 0000'),
+    (page) => paymentCard(page).getByLabel('Nästa fakturanummer').fill('9'),
+  ]) {
+    const app = await openSettings(t, { settings: SAVED_COMPANY });
+    const { page } = app;
+    await change(page);
+    await page.getByRole('link', { name: 'Kunder' }).click();
+    await page.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+    await page.getByRole('button', { name: 'Stanna' }).click();
+    await page.getByRole('heading', { name: 'Inställningar' }).waitFor();
+  }
+});
+
+test('sparade uppgifter frågar inte när sidan lämnas', async (t) => {
+  const app = await openSettings(t, { settings: SAVED_COMPANY, upsert: echo,
+    extra: [{ path: /^\/rest\/v1\/customers/, reply: () => ({ json: [] }) }] });
+  const { page } = app;
+  await companyCard(page).getByLabel('Telefon').fill(' 000-000 00 00 ');
+  await companyCard(page).getByRole('button', { name: 'Spara bolagsuppgifter' }).click();
+  await companyCard(page).getByText('Bolagsuppgifterna är sparade.').waitFor();
+  assert.equal(await companyCard(page).getByLabel('Telefon').inputValue(), '000-000 00 00');
+  await page.getByRole('link', { name: 'Kunder' }).click();
+  await page.getByRole('heading', { name: 'Kunder' }).waitFor();
+});
+
+test('nästa fakturanummer sparas med RPC:n', async (t) => {
+  const app = await openSettings(t, { settings: SAVED_COMPANY, extra: [rpcRoute(() => ({ status: 204 }))] });
+  const { page } = app;
+  const card = paymentCard(page);
+  await card.getByLabel('Nästa fakturanummer').fill(' 12 ');
+  await card.getByRole('button', { name: 'Spara fakturanummer' }).click();
+  await card.getByText('Nästa fakturanummer är sparat.').waitFor();
+  const [post] = writes(app);
+  assert.equal(post.method, 'POST');
+  assert.match(post.path, /^\/rest\/v1\/rpc\/set_next_invoice_number/);
+  assert.deepEqual(post.body, { p_number: 12 });
+  assert.equal(await card.getByLabel('Nästa fakturanummer').inputValue(), '12');
+  assert.deepEqual(app.errors, []);
+});
+
+test('ogiltigt fakturanummer skickas inte', async (t) => {
+  const app = await openSettings(t, { settings: SAVED_COMPANY, extra: [rpcRoute(() => ({ status: 204 }))] });
+  const { page } = app;
+  const card = paymentCard(page);
+  for (const bad of ['0', '-3', '1,5', 'tio', '', '99999999999999999999']) {
+    await card.getByLabel('Nästa fakturanummer').fill(bad);
+    await card.getByRole('button', { name: 'Spara fakturanummer' }).click();
+    await card.getByRole('alert').filter({ hasText: NUMBER_ERROR }).waitFor();
+  }
+  assert.deepEqual(writes(app), []);
+});
+
+test('nummerfältet visas som text när en faktura har nummer', async (t) => {
+  const app = await open(t, { settings: SAVED_COMPANY, extra: [invoicesRoute([{ id: 3 }])] });
+  const { page } = app;
+  const card = paymentCard(page);
+  await card.getByText(LOCKED_NOTE).waitFor();
+  const query = app.requests.find((r) => r.path.startsWith('/rest/v1/invoices'));
+  assert.match(query.path, /^\/rest\/v1\/invoices\?select=id&number=not\.is\.null&limit=1$/);
+  assert.equal(await card.getByLabel('Nästa fakturanummer').count(), 0);
+  assert.equal(await card.getByRole('button', { name: 'Spara fakturanummer' }).count(), 0);
+  assert.equal(await card.locator('.zb-settings__number').innerText(), '8');
+});
+
+test('låst fakturanummer från databasen visas som text', async (t) => {
+  let locked = false;
+  const settings = () => ({ json: [locked ? { ...SAVED_COMPANY, next_invoice_number: 11 } : SAVED_COMPANY] });
+  const app = await openApp({
+    hash: '#/installningar', now: NOW,
+    routes: [
+      { path: /^\/rest\/v1\/company_settings/, reply: settings },
+      rpcRoute(() => { locked = true; return { status: 400, json: { code: 'ZB400', message: LOCKED_ERROR } }; }),
+    ],
+  });
+  t.after(app.close);
+  const { page } = app;
+  const card = paymentCard(page);
+  await card.getByLabel('Nästa fakturanummer').fill('20');
+  await card.getByRole('button', { name: 'Spara fakturanummer' }).click();
+  await card.getByText(LOCKED_NOTE).waitFor();
+  await card.getByRole('alert').filter({ hasText: LOCKED_ERROR }).waitFor();
+  // Numret hämtas på nytt, eftersom fakturor kan ha utfärdats sedan sidan visades.
+  await page.waitForFunction(() => document.querySelector('.zb-settings__number')?.textContent === '11');
+  assert.equal(await card.getByLabel('Nästa fakturanummer').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('misslyckat sparande av fakturanumret behåller texten', async (t) => {
+  const app = await openSettings(t, { settings: SAVED_COMPANY, extra: [rpcRoute(() => ({ status: 500, json: { message: 'x' } }))] });
+  const { page } = app;
+  const card = paymentCard(page);
+  await card.getByLabel('Nästa fakturanummer').fill('15');
+  await card.getByRole('button', { name: 'Spara fakturanummer' }).click();
+  await card.getByRole('alert').filter({ hasText: 'Något gick fel. Försök igen.' }).waitFor();
+  assert.equal(await card.getByLabel('Nästa fakturanummer').inputValue(), '15');
+  assert.equal(await card.getByRole('button', { name: 'Spara fakturanummer' }).isEnabled(), true);
+});

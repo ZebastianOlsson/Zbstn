@@ -243,6 +243,58 @@ test('två samtidiga utkast kan inte ta samma tidpost', async () => {
   assert.equal(await entryInvoice(entries[2]), null);
 });
 
+test('två samtidiga ändringar av tid på samma utkast ger inget dödläge', async () => {
+  const { customerId, entries } = await setup();
+  const id = await createDraft(A(), customerId, entries);
+  const c1 = await db.connection();
+  const c2 = await db.connection();
+  const begin = async (c) => {
+    await c.query('begin');
+    await c.query('set local role authenticated');
+    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [USER_A]);
+  };
+  const pid = async (c) => (await c.query('select pg_backend_pid() as pid')).rows[0].pid;
+  const waitForLock = async (p) => {
+    for (let i = 0; ; i++) {
+      const { rows: [r] } = await db.admin.query('select wait_event_type from pg_stat_activity where pid = $1', [p]);
+      if (r?.wait_event_type === 'Lock') return;
+      if (i > 300) throw new Error('transaktionen väntade aldrig på låset');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  // Ett rådgivande lås (från en tredje uppkoppling) håller den första ändringen kvar mellan
+  // radtriggern, som läser fakturan, och ombyggnaden i slutet av satsen. Så hinner den andra
+  // ändringen börja under tiden, som när två ändringar råkar köras samtidigt.
+  const holder = await db.connection();
+  try {
+    await holder.query('begin');
+    await holder.query('select pg_advisory_xact_lock(1414)');
+    await begin(c1);
+    await begin(c2);
+    const [pid1, pid2] = [await pid(c1), await pid(c2)];
+    const first = c1.query(
+      `with u as (update time_entries set minutes = 300 where id = $1 returning id)
+       select pg_advisory_xact_lock(1414) from u`, [entries[0]]).then(() => null, (err) => err);
+    await waitForLock(pid1);
+    const second = c2.query('update time_entries set minutes = 90 where id = $1', [entries[2]]).then(() => null, (err) => err);
+    await waitForLock(pid2);
+    await holder.query('commit');
+    const firstError = await first;
+    await c1.query(firstError ? 'rollback' : 'commit');
+    const secondError = await second;
+    await c2.query(secondError ? 'rollback' : 'commit');
+    assert.equal(firstError, null, firstError?.message);
+    assert.equal(secondError, null, secondError?.message);
+  } finally {
+    await holder.end();
+    await c1.end();
+    await c2.end();
+  }
+  const d = await draft(id);
+  assert.deepEqual(d.lines.map((l) => l.minutes), [510, 90]);
+  assert.deepEqual(d.entries, entries);
+});
+
 test('create_draft: alla fel', async () => {
   const { customerId, lopId, entries, entry } = await setup();
   const [other] = await A().q("insert into customers (name, hourly_rate_ore) values ('Exempelbolaget AB', 90000) returning id");

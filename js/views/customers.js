@@ -2,9 +2,20 @@
 import { h, busy, showError, clearError, errorText } from '../ui.js';
 import { formatKronor } from '../core/format.js';
 import { priceField, parsePrice } from './price.js';
+import { textValue, multilineValue, fieldText } from './fields.js';
 
 const PRICE_ERROR = 'Skriv timpriset i kronor, t.ex. 1 000.';
 const TERMS_ERROR = 'Betalvillkoret måste vara ett heltal.';
+const MISSING_ADDRESS = 'Adress saknas – krävs för att fakturera';
+
+// Fakturauppgifterna. Alla är frivilliga; adressen krävs först när kunden faktureras.
+const INVOICE_FIELDS = [
+  { column: 'org_number', label: 'Organisationsnummer' },
+  { column: 'vat_number', label: 'Momsregistreringsnummer' },
+  { column: 'reference', label: 'Er referens' },
+  { column: 'email', label: 'E-post', inputmode: 'email' },
+  { column: 'address', label: 'Adress', multiline: true },
+];
 
 let nextId = 0;
 
@@ -24,6 +35,27 @@ function checkField(label, input) {
   input.id = id;
   return h('div', { class: 'zb-field zb-field--check' }, input, h('label', { for: id }, label));
 }
+
+/** Fälten för fakturauppgifterna. Svarar { el, read(), show(customer) }; read ger trimmade värden och null för tomt. */
+function invoiceFields(customer) {
+  const items = INVOICE_FIELDS.map((f) => {
+    const value = fieldText(customer?.[f.column]);
+    const input = f.multiline
+      ? h('textarea', { name: f.column, rows: 3, value })
+      : h('input', { type: 'text', name: f.column, inputmode: f.inputmode, autocomplete: 'off', value });
+    const el = field(f.label, input);
+    if (f.multiline) el.classList.add('zb-customers__wide');
+    return { f, input, el };
+  });
+  return {
+    el: h('div', { class: 'zb-customers__fields zb-customers__invoice' }, items.map((i) => i.el)),
+    read: () => Object.fromEntries(items.map(({ f, input }) =>
+      [f.column, (f.multiline ? multilineValue : textValue)(input.value)])),
+    show: (row) => items.forEach(({ f, input }) => { input.value = fieldText(row?.[f.column]); }),
+  };
+}
+
+const missingAddress = (customer) => multilineValue(customer.address) == null;
 
 /** Sätter in kortet på rätt plats i alfabetisk ordning, utan att röra övriga kort. */
 function placeSorted(box, node, name) {
@@ -86,6 +118,7 @@ function buildNewCustomerForm(api, defaultRate, onCreated) {
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'off' });
   const rate = h('input', { type: 'text', name: 'rate', inputmode: 'decimal', value: priceField(defaultRate) });
   const terms = h('input', { type: 'text', name: 'terms', inputmode: 'numeric', value: '30' });
+  const details = invoiceFields(null);
   const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Lägg till kund');
   const form = h('form', { class: 'zb-form zb-card zb-customers__new', onsubmit: async (event) => {
     event.preventDefault();
@@ -96,11 +129,14 @@ function buildNewCustomerForm(api, defaultRate, onCreated) {
     if (days == null) return void showError(form, TERMS_ERROR);
     let created;
     try {
-      [created] = await busy(button, () => api.insert('customers', { name: name.value.trim(), hourly_rate_ore: rateOre, payment_terms_days: days }));
+      [created] = await busy(button, () => api.insert('customers', {
+        name: name.value.trim(), hourly_rate_ore: rateOre, payment_terms_days: days, ...details.read(),
+      }));
     } catch (err) {
       return void showError(form, errorText(err));
     }
     name.value = '';
+    details.show(null);
     try {
       await onCreated(created);
     } catch (err) {
@@ -110,6 +146,8 @@ function buildNewCustomerForm(api, defaultRate, onCreated) {
   h('h2', { class: 'zb-h3' }, 'Ny kund'),
   h('div', { class: 'zb-customers__fields' },
     field('Namn', name), field('Timpris (kr)', rate), field('Betalvillkor (dagar)', terms)),
+  h('h3', { class: 'zb-label' }, 'Fakturauppgifter'),
+  details.el,
   h('div', { class: 'zb-form__actions' }, button));
   return form;
 }
@@ -120,7 +158,11 @@ function buildCustomerCard(api, initial, customerProjects, onSaved) {
   const rate = h('input', { type: 'text', name: 'rate', inputmode: 'decimal', value: priceField(customer.hourly_rate_ore) });
   const terms = h('input', { type: 'text', name: 'terms', inputmode: 'numeric', value: String(customer.payment_terms_days) });
   const active = h('input', { type: 'checkbox', name: 'active', checked: customer.is_active });
+  const details = invoiceFields(customer);
   const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Spara');
+  const missing = h('p', { class: 'zb-customers__missing' }, h('span', { class: 'zb-chip' }, MISSING_ADDRESS));
+  /** Markeringen följer den sparade adressen, inte det som står i fältet. */
+  const syncMissing = () => (missingAddress(customer) ? section.prepend(missing) : missing.remove());
 
   const form = h('form', { class: 'zb-form', onsubmit: async (event) => {
     event.preventDefault();
@@ -132,13 +174,16 @@ function buildCustomerCard(api, initial, customerProjects, onSaved) {
     try {
       const [saved] = await busy(button, () => api.update('customers', `id=eq.${customer.id}`, {
         name: name.value.trim(), hourly_rate_ore: rateOre, payment_terms_days: days, is_active: active.checked,
+        ...details.read(),
       }));
       customer = saved;
       name.value = saved.name;
       rate.value = priceField(saved.hourly_rate_ore);
       terms.value = String(saved.payment_terms_days);
       active.checked = saved.is_active;
+      details.show(saved);
       section.setAttribute('aria-label', saved.name);
+      syncMissing();
       onSaved(saved);
     } catch (err) {
       showError(form, errorText(err));
@@ -146,6 +191,8 @@ function buildCustomerCard(api, initial, customerProjects, onSaved) {
   } },
   h('div', { class: 'zb-customers__fields' },
     field('Namn', name), field('Timpris (kr)', rate), field('Betalvillkor (dagar)', terms), checkField('Aktiv', active)),
+  h('h3', { class: 'zb-label' }, 'Fakturauppgifter'),
+  details.el,
   h('div', { class: 'zb-form__actions' }, button));
 
   const newProject = buildNewProjectForm(api, customer, (row) => newProject.before(buildProjectRow(api, row)));
@@ -154,6 +201,7 @@ function buildCustomerCard(api, initial, customerProjects, onSaved) {
     h('h3', { class: 'zb-label' }, 'Projekt'),
     ...customerProjects.map((p) => buildProjectRow(api, p)),
     newProject);
+  syncMissing();
   return section;
 }
 
