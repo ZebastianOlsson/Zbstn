@@ -91,6 +91,8 @@ export async function unbilledEntries(api, customer, from, to) {
  * Underlaget för buildInvoiceDocument, läst på nytt från databasen: raden i invoice_list, raderna i id-ordning,
  * specifikationen på datum och id, bolagets uppgifter och kunden. För en utfärdad faktura är specifikationen de
  * frysta raderna och kunden de sparade kunduppgifterna; för ett utkast tidposterna på utkastet och kundens rad.
+ * Bolagets uppgifter läses alltid, men en utfärdad faktura visar dem som sparades på den (seller_snapshot i
+ * raden) och använder inställningarna bara om sådana saknas (fakturor utfärdade före den kolumnen).
  * Specifikationens rader har också id (tidpostens id för ett utkast).
  */
 export async function documentInput(api, invoiceId, today) {

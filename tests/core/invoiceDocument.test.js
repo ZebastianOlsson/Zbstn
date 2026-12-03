@@ -179,7 +179,7 @@ test('specifikationen är avslagen', () => {
 
 test('bara ifyllda betalsätt', () => {
   const input = issuedInput();
-  input.settings = {
+  input.invoice.seller_snapshot = {
     ...SETTINGS, bank_name: null, clearing_number: '1234', account_number: '', iban: 'SE00 0000', bic: null,
   };
   assert.deepEqual(buildInvoiceDocument(input).paymentLines, [
@@ -202,4 +202,52 @@ test('tomma uppgifter tas inte med', () => {
   assert.deepEqual(doc.buyerLines, ['Kund AB', 'Kundvägen 2', '543 21 Kundstad']);
   assert.equal(doc.note, null);
   assert.equal(doc.footer, null);
+});
+
+// Bolagets uppgifter efter att fakturan utfärdats: nytt namn, ingen F-skatt, inget bankgiro och ny sidfot.
+const CHANGED_SETTINGS = {
+  ...SETTINGS, name: 'Nytt namn AB', f_tax_approved: false, bankgiro: null, invoice_footer: 'Ny sidfot', phone: null,
+};
+
+test('utfärdad faktura visar bolagets uppgifter från fakturan, inte de nuvarande', () => {
+  const input = issuedInput();
+  input.settings = structuredClone(CHANGED_SETTINGS);
+  const doc = buildInvoiceDocument(input);
+  const expected = buildInvoiceDocument(issuedInput());
+  assert.deepEqual(doc.sellerLines, expected.sellerLines);
+  assert.ok(doc.sellerLines.includes('Godkänd för F-skatt'));
+  assert.deepEqual(doc.paymentLines, expected.paymentLines);
+  assert.ok(doc.paymentLines.includes('Bankgiro: 000-0000'));
+  assert.equal(doc.footer, SETTINGS.invoice_footer);
+});
+
+test('kreditfaktura visar bolagets uppgifter från kreditfakturan', () => {
+  const input = creditInput();
+  input.invoice.seller_snapshot = { ...SETTINGS, name: 'Exempelbolaget AB (då)' };
+  input.settings = structuredClone(CHANGED_SETTINGS);
+  const doc = buildInvoiceDocument(input);
+  assert.equal(doc.sellerLines[0], 'Exempelbolaget AB (då)');
+  assert.ok(doc.sellerLines.includes('Godkänd för F-skatt'));
+  assert.equal(doc.footer, SETTINGS.invoice_footer);
+});
+
+test('utkast visar bolagets nuvarande uppgifter', () => {
+  const input = draftInput();
+  input.invoice.seller_snapshot = structuredClone(SETTINGS); // finns aldrig på ett utkast, men används inte
+  input.settings = structuredClone(CHANGED_SETTINGS);
+  const doc = buildInvoiceDocument(input);
+  assert.equal(doc.sellerLines[0], 'Nytt namn AB');
+  assert.ok(!doc.sellerLines.includes('Godkänd för F-skatt'));
+  assert.ok(!doc.paymentLines.some((line) => line.startsWith('Bankgiro')));
+  assert.equal(doc.footer, 'Ny sidfot');
+});
+
+test('utfärdad faktura utan sparade bolagsuppgifter visar de nuvarande', () => {
+  // Fakturor som utfärdades innan uppgifterna sparades på fakturan.
+  const input = issuedInput();
+  input.invoice.seller_snapshot = null;
+  input.settings = structuredClone(CHANGED_SETTINGS);
+  const doc = buildInvoiceDocument(input);
+  assert.equal(doc.sellerLines[0], 'Nytt namn AB');
+  assert.equal(doc.footer, 'Ny sidfot');
 });

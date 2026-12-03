@@ -55,6 +55,7 @@ const INVOICE = {
   include_specification: true,
   note: 'Tack för uppdraget!',
   customer_snapshot: SNAPSHOT,
+  seller_snapshot: SETTINGS,
   customer_name: 'Kund AB',
   is_credit_note: false,
   is_credited: false,
@@ -95,6 +96,7 @@ export function draftInput() {
   const input = issuedInput();
   input.invoice = {
     ...input.invoice, number: null, status: 'draft', invoice_date: null, due_date: null, customer_snapshot: null,
+    seller_snapshot: null,
   };
   input.today = '2026-12-03';
   return input;

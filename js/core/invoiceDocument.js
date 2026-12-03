@@ -96,7 +96,9 @@ function specificationRows(rows) {
  * @param {object[]} input.lines Fakturans `invoice_lines`, sorterade på `id`. De visas i den ordningen.
  * @param {{date: string, projectName: string, minutes: number, notes: string}[]} input.specification
  *   Frysta rader för utfärdade fakturor och tidposterna för utkast. Sorteras på datum och sedan given ordning.
- * @param {object} input.settings Raden från `company_settings`.
+ * @param {object} input.settings Raden från `company_settings`. En utfärdad faktura visar i stället
+ *   `invoice.seller_snapshot` (bolagets uppgifter när den utfärdades) om den finns; ett utkast visar alltid
+ *   inställningarna.
  * @param {object} input.customer Kunden. En utfärdad faktura visar `invoice.customer_snapshot` om den finns;
  *   ett utkast visar kunden och får förfallodatum från dess `payment_terms_days`.
  * @param {number|null} [input.creditsNumber] Originalets nummer för en kreditfaktura
@@ -111,6 +113,7 @@ export function buildInvoiceDocument({ invoice, lines, specification, settings, 
   const numberText = isDraft ? null : String(invoice.number);
   const invoiceDate = isDraft ? today : invoice.invoice_date;
   const buyer = isDraft ? customer : (invoice.customer_snapshot ?? customer);
+  const seller = isDraft ? settings : (invoice.seller_snapshot ?? settings);
 
   const header = [];
   if (isCredit) {
@@ -143,7 +146,7 @@ export function buildInvoiceDocument({ invoice, lines, specification, settings, 
     pdfTitle: isDraft ? `${title} (utkast)` : `${title} ${numberText}`,
     invoiceDate,
     header,
-    sellerLines: sellerLines(settings),
+    sellerLines: sellerLines(seller),
     buyerLines: buyerLines(buyer),
     periodLine: `Period: ${invoice.period_from} – ${invoice.period_to}`,
     lines: lines.map((line) => ({
@@ -153,9 +156,9 @@ export function buildInvoiceDocument({ invoice, lines, specification, settings, 
       amount: formatKronor(line.amount_ore),
     })),
     totals,
-    paymentLines: isCredit ? [] : paymentLines(settings, numberText),
+    paymentLines: isCredit ? [] : paymentLines(seller, numberText),
     note: filled(invoice.note),
-    footer: filled(settings.invoice_footer),
+    footer: filled(seller.invoice_footer),
     specification: isCredit || !invoice.include_specification ? null : specificationRows(specification),
   };
 }
