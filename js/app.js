@@ -154,8 +154,15 @@ function start() {
       },
     });
     const dialog = h('dialog', { class: 'zb-dialog zb-login-overlay', 'aria-labelledby': heading.id }, card);
-    // Esc stänger inte rutan: utan inloggning går inget att spara.
+    // Esc stänger inte rutan: utan inloggning går inget att spara. Webbläsaren låter inte cancel stoppa varje
+    // Esc, så en ruta som ändå stängs öppnas igen så länge ägaren är utloggad. closeSignInOverlay släpper
+    // rutan först, så att den inte öppnas igen när den stängs med avsikt.
     dialog.addEventListener('cancel', (event) => event.preventDefault());
+    dialog.addEventListener('close', () => {
+      if (signInOverlay !== dialog || api.session()) return;
+      dialog.showModal();
+      focus();
+    });
     document.body.append(dialog);
     dialog.showModal();
     signInOverlay = dialog;
@@ -163,9 +170,10 @@ function start() {
   }
 
   function closeSignInOverlay() {
-    signInOverlay?.close();
-    signInOverlay?.remove();
+    const dialog = signInOverlay;
     signInOverlay = null;
+    dialog?.close();
+    dialog?.remove();
   }
 
   async function render() {

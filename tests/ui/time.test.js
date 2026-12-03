@@ -861,3 +861,36 @@ test('utloggad utan osparad inmatning: efter inloggningen ritas sidan om', async
   assert.equal(await page.getByText('Du har loggats ut').count(), 0);
   assert.deepEqual(app.errors, []);
 });
+
+test('inloggningsrutan går inte att stänga med Esc, och inloggningen fungerar efteråt', async (t) => {
+  let expired = true;
+  const app = await open(t, {
+    routes: [
+      { path: /^\/rest\/v1\/time_entries\?/, reply: () => (expired ? { status: 401, json: { code: 'PGRST301' } } : { json: [] }) },
+      { method: 'POST', path: /^\/auth\/v1\/token\?grant_type=refresh_token$/, reply: () => ({ status: 401, json: { code: 'refresh_token_not_found' } }) },
+      {
+        method: 'POST', path: /^\/auth\/v1\/token\?grant_type=password$/,
+        reply: () => {
+          expired = false;
+          return { json: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600, user: { id: TEST_SESSION.userId } } };
+        },
+      },
+    ],
+  });
+  const { page } = app;
+  const overlay = page.getByRole('dialog', { name: 'Logga in' });
+  await overlay.waitFor();
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(50);
+  }
+  assert.equal(await page.evaluate(() => document.querySelectorAll('dialog').length), 1);
+  assert.equal(await page.evaluate(() => document.querySelector('dialog.zb-login-overlay')?.open), true);
+  await overlay.getByLabel('E-post').fill('kund@example.com');
+  await overlay.getByLabel('Lösenord').fill('hemligt');
+  await overlay.getByRole('button', { name: 'Logga in' }).click();
+  await overlay.waitFor({ state: 'detached' });
+  await page.getByText('Ingen tid i december 2026.').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelectorAll('dialog').length), 0);
+  assert.deepEqual(app.errors, []);
+});

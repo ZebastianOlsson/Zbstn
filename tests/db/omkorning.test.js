@@ -2,12 +2,13 @@
 // behörigheterna ska bli desamma igen (02 körs alltid efter 01).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freshDb, USER_A } from './helpers.js';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// 02 som den såg ut i 9f67783, sparad som fil så att testet inte behöver git-historiken.
+const OLD_02 = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', '02_fakturering-9f67783.sql');
 
 let db;
 before(async () => { db = await freshDb(); });
@@ -156,7 +157,7 @@ test('01 och 02 kan köras igen när fakturor är utfärdade och krediterade', a
 // kontroll av PDF:ens sökväg) och utfärdat fakturor. Den nya filen ska då lägga till det nya utan att
 // något försvinner, och behörigheterna ska bli desamma.
 test('nya 02 efter 02 från 9f67783 med en utfärdad faktura', async () => {
-  const oldSql = execFileSync('git', ['show', '9f67783:supabase/02_fakturering.sql'], { cwd: ROOT, encoding: 'utf8' });
+  const oldSql = readFileSync(OLD_02, 'utf8');
   const old = await freshDb({ files: ['01_grund.sql'] });
   try {
     await old.applySql(oldSql);
