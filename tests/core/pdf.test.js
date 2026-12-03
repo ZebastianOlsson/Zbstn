@@ -34,9 +34,15 @@ async function render(input) {
 // Blanksteg (även hårda) normaliseras före jämförelse.
 const normalize = (s) => s.replace(/\s+/g, ' ').trim();
 
+// Varje rendering får en egen fil, så texten kan sparas per fil och sida.
+const textCache = new Map();
 function pdfText(path, page) {
-  const range = page ? ['-f', String(page), '-l', String(page)] : [];
-  return normalize(execFileSync('pdftotext', [...range, path, '-'], { encoding: 'utf8' }));
+  const key = `${path}:${page ?? 'alla'}`;
+  if (!textCache.has(key)) {
+    const range = page ? ['-f', String(page), '-l', String(page)] : [];
+    textCache.set(key, normalize(execFileSync('pdftotext', [...range, path, '-'], { encoding: 'utf8' })));
+  }
+  return textCache.get(key);
 }
 
 function pageCount(path) {
@@ -284,4 +290,50 @@ test('en specifikationsrad som bryts visar datumet på nästa sida', async () =>
   }
   assert.ok(pdfText(path, pages).includes('Punkt 80'));
   assertNothingClipped(path);
+});
+
+// Granskningens prov: en första dag med `n` anteckningsrader och sedan en dag med 80 punkter.
+function tallDays(n) {
+  const input = issuedInput();
+  const base = input.specification[0];
+  input.specification = [
+    { ...base, date: '2026-11-03', notes: Array.from({ length: n }, (_, i) => `- Första dagen ${i + 1}`).join('\n') },
+    { ...base, date: '2026-11-04', notes: Array.from({ length: 80 }, (_, i) => `- Andra dagen ${i + 1}`).join('\n') },
+  ];
+  return input;
+}
+
+// De två testerna nedan delar samma renderingar.
+const tallDaysPdfs = new Map();
+const renderTallDays = (n) => {
+  if (!tallDaysPdfs.has(n)) tallDaysPdfs.set(n, render(tallDays(n)));
+  return tallDaysPdfs.get(n);
+};
+
+test('(forts.) bara för en rad som började på en tidigare sida', async () => {
+  for (let n = 40; n <= 46; n++) {
+    const { path } = await renderTallDays(n);
+    const pages = pageCount(path);
+    let earlier = '';
+    for (let page = 1; page <= pages; page++) {
+      const text = pdfText(path, page);
+      for (const [, date] of text.matchAll(/(\d{4}-\d{2}-\d{2}) \(forts\.\)/g)) {
+        assert.ok(earlier.includes(date), `n=${n}: sida ${page} visar "${date} (forts.)" men raden började inte tidigare`);
+      }
+      earlier += ` ${text}`;
+    }
+    if (n === 43) assertNothingClipped(path); // granskningens fall
+  }
+});
+
+test('rubriken Specifikation står aldrig ensam på en sida', async () => {
+  for (let n = 40; n <= 46; n++) {
+    const { path } = await renderTallDays(n);
+    for (let page = 1; page <= pageCount(path); page++) {
+      const text = pdfText(path, page);
+      if (text.includes('Specifikation')) {
+        assert.ok(text.includes('Datum') && text.includes('2026-11-03'), `n=${n}: sida ${page} har bara rubriken`);
+      }
+    }
+  }
 });

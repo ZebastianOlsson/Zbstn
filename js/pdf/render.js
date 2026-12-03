@@ -257,11 +257,13 @@ class Layout {
   // Tabeller: celler är listor av rader, varje rad en lista av textbitar { text, dx, font, color }.
   // Rubrikraden upprepas när tabellen bryts och står aldrig ensam längst ned på en sida. En rad som
   // inte ryms flyttas till nästa sida, och en rad som är högre än en hel sida bryts mellan sina
-  // textrader. Med `continued(rowIndex)` visar första kolumnen den texten när raden fortsätter på
-  // en ny sida (till exempel "2026-11-05 (forts.)").
+  // textrader; ryms inte ens radens första textrad börjar den på nästa sida. Med
+  // `continued(rowIndex)` visar första kolumnen den texten när raden fortsätter på en ny sida (till
+  // exempel "2026-11-05 (forts.)"). `before = { height, draw }` ritas före rubrikraden (till exempel
+  // en rubrik) och hålls ihop med rubrikraden och början av första raden.
   // -------------------------------------------------------------------------
 
-  table(columns, rows, { size = BODY, leading = BODY_LEADING, continued = null } = {}) {
+  table(columns, rows, { size = BODY, leading = BODY_LEADING, continued = null, before = null } = {}) {
     const xs = [];
     let x = MARGIN;
     for (const column of columns) {
@@ -283,14 +285,22 @@ class Layout {
     // Höjden en rad kan få på en ny sida, under sidhuvudet och rubrikraden.
     const rowRoom = this.pageRoom() - headerHeight;
 
-    // Rubrikraden och första raden hålls ihop, högst en sida.
+    // Det som står före, rubrikraden och första raden hålls ihop, högst en sida. En första rad som
+    // inte ryms under dem bryts på samma sida i stället för att lämna dem ensamma.
+    const beforeHeight = before ? before.height : 0;
+    const firstRoom = rowRoom - beforeHeight;
     const first = rows.length > 0 ? rowHeight(rows[0]) : leading + 2 * CELL_PADDING;
-    this.ensure(headerHeight + Math.min(first, rowRoom));
+    this.ensure(beforeHeight + headerHeight + Math.min(first, firstRoom));
+    if (before) before.draw();
     drawHeader();
     this.tableHeader = drawHeader;
 
     rows.forEach((cells, rowIndex) => {
-      if (this.y - rowHeight(cells) < CONTENT_BOTTOM && rowHeight(cells) <= rowRoom) this.newPage();
+      const height = rowHeight(cells);
+      const fits = this.y - height >= CONTENT_BOTTOM;
+      const firstLineFits = this.y - CELL_PADDING - leading >= CONTENT_BOTTOM;
+      // En rad som ryms på en ny sida flyttas dit hel; en högre rad börjar här om minst en textrad ryms.
+      if (!fits && ((rowIndex > 0 && height <= rowRoom) || !firstLineFits)) this.newPage();
       this.space(CELL_PADDING);
       // Rader i första kolumnen; byts mot fortsättningstexten när raden bryts över en sida.
       let firstColumn = cells[0];
@@ -300,7 +310,8 @@ class Layout {
         if (this.y - leading < CONTENT_BOTTOM) {
           this.newPage();
           this.space(CELL_PADDING);
-          if (continued) {
+          // Bara när minst en textrad av raden står på en tidigare sida.
+          if (continued && line > 0) {
             firstColumn = this.textCell(continued(rowIndex), columns[0].width);
             firstOffset = line;
             lineCount = Math.max(lineCount, line + firstColumn.length);
@@ -471,8 +482,13 @@ function drawSpecification(layout, rows) {
   layout.newPage();
   const heading = layout.font.heading;
   const headingLeading = 24;
-  layout.text('Specifikation', MARGIN, layout.baseline(heading, SECTION_TITLE, headingLeading), { font: heading, size: SECTION_TITLE });
-  layout.space(headingLeading + 8);
+  const title = {
+    height: headingLeading + 8,
+    draw: () => {
+      layout.text('Specifikation', MARGIN, layout.baseline(heading, SECTION_TITLE, headingLeading), { font: heading, size: SECTION_TITLE });
+      layout.space(headingLeading + 8);
+    },
+  };
 
   const withProject = rows.some((row) => row.project !== null);
   const fixed = [
@@ -489,7 +505,7 @@ function drawSpecification(layout, rows) {
     layout.textCell(row.hours, 44),
     notesCell(layout, row.notes, notesWidth),
   ]);
-  layout.table(columns, cells, { continued: (index) => `${rows[index].date} (forts.)` });
+  layout.table(columns, cells, { continued: (index) => `${rows[index].date} (forts.)`, before: title });
 }
 
 // Punkter med indrag per nivå. Fortsättningsrader linjerar med punktens text.
