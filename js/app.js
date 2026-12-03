@@ -11,7 +11,9 @@ const START = '#/tid';
  * Värdet laddar en modul med `export async function render(el, ctx)`.
  * Vyerna läggs till här av de uppgifter som skapar dem.
  */
-export const routes = {};
+export const routes = {
+  '/kunder': () => import('./views/customers.js'),
+};
 
 const NAV = [
   { hash: '#/tid', label: 'Tid' },

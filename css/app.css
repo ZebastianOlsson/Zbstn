@@ -202,3 +202,20 @@ a { color: var(--zb-green); }
 .zb-dialog::backdrop { background: var(--zb-ink); opacity: 0.4; }
 
 .zb-dialog__actions { display: flex; justify-content: flex-end; gap: 0.75rem; margin: 0; }
+
+/* ---------- Kunder ---------- */
+
+.zb-customers { display: grid; gap: 1.5rem; max-width: 960px; }
+.zb-customers__list { display: grid; gap: 1.25rem; }
+.zb-customers__new,
+.zb-customers__card { padding: 1.25rem; }
+.zb-customers__card { display: grid; gap: 1rem; }
+.zb-customers__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem 1rem;
+  align-items: end;
+}
+.zb-customers__project { padding-top: 0.75rem; border-top: 1px solid var(--zb-border); }
+.zb-field--check { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 0.5rem; }
+.zb-field--check input { width: auto; }

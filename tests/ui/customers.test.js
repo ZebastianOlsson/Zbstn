@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openApp } from './harness.js';
+
+const NOW = '2026-12-03T10:00:00Z';
+const CUSTOMER = { id: 1, name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30, is_active: true };
+const LOPANDE = { id: 10, customer_id: 1, name: 'Löpande', hourly_rate_ore: null, is_active: true };
+
+function routesWith({ customers = [], projects = [], settings = [], post, patch } = {}) {
+  return [
+    { path: /^\/rest\/v1\/customers\?select=/, reply: () => ({ json: customers }) },
+    { path: /^\/rest\/v1\/projects\?select=/, reply: () => ({ json: projects }) },
+    { path: /^\/rest\/v1\/company_settings/, reply: () => ({ json: settings }) },
+    post && { method: 'POST', path: /^\/rest\/v1\/customers/, reply: post },
+    patch && { method: 'PATCH', path: /^\/rest\/v1\/customers/, reply: patch },
+  ].filter(Boolean);
+}
+
+async function open(t, options, extra = {}) {
+  const app = await openApp({ hash: '#/kunder', now: NOW, routes: routesWith(options), ...extra });
+  t.after(app.close);
+  await app.page.getByRole('heading', { name: 'Kunder' }).waitFor();
+  return app;
+}
+
+const writes = (app) => app.requests.filter((r) => r.method !== 'GET');
+
+test('skapa kund skickar öre och dagar', async (t) => {
+  let created = false;
+  const app = await open(t, {
+    post: () => { created = true; return { status: 201, json: [CUSTOMER] }; },
+  });
+  app.requests.length = 0;
+  const { page } = app;
+  const form = page.locator('form', { hasText: 'Ny kund' });
+  await form.getByLabel('Namn').fill('Kund AB');
+  await form.getByLabel('Timpris (kr)').fill('1 250');
+  await form.getByLabel('Betalvillkor (dagar)').fill('30');
+  await form.getByRole('button', { name: 'Lägg till kund' }).click();
+  await waitUntil(() => created);
+  const [post] = writes(app);
+  assert.equal(post.method, 'POST');
+  assert.match(post.path, /^\/rest\/v1\/customers/);
+  assert.deepEqual(post.body, { name: 'Kund AB', hourly_rate_ore: 125000, payment_terms_days: 30 });
+  assert.deepEqual(app.errors, []);
+});
+
+async function waitUntil(fn, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
+    if (fn()) return;
+  }
+  throw new Error('Väntade förgäves');
+}
+
+test('ny kund laddas om och visar Löpande', async (t) => {
+  let created = false;
+  const app = await openApp({
+    hash: '#/kunder', now: NOW,
+    routes: [
+      { path: /^\/rest\/v1\/customers\?select=/, reply: () => ({ json: created ? [CUSTOMER] : [] }) },
+      { path: /^\/rest\/v1\/projects\?select=/, reply: () => ({ json: created ? [LOPANDE] : [] }) },
+      { method: 'POST', path: /^\/rest\/v1\/customers/, reply: () => { created = true; return { status: 201, json: [CUSTOMER] }; } },
+    ],
+  });
+  t.after(app.close);
+  const { page } = app;
+  const form = page.locator('form', { hasText: 'Ny kund' });
+  await form.getByLabel('Namn').fill('Kund AB');
+  await form.getByLabel('Timpris (kr)').fill('1 250');
+  await form.getByRole('button', { name: 'Lägg till kund' }).click();
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  await card.waitFor();
+  assert.equal(await card.getByLabel('Projekt', { exact: true }).inputValue(), 'Löpande');
+  assert.equal(await card.getByLabel('Timpris (kr)').first().inputValue(), '1 250');
+  assert.deepEqual(app.errors, []);
+});
+
+test('timpris förifylls från standardtimpriset', async (t) => {
+  const app = await open(t, { settings: [{ default_hourly_rate_ore: 95000 }] });
+  const form = app.page.locator('form', { hasText: 'Ny kund' });
+  assert.equal(await form.getByLabel('Timpris (kr)').inputValue(), '950');
+  assert.equal(await form.getByLabel('Betalvillkor (dagar)').inputValue(), '30');
+});
+
+test('utan standardtimpris är timpriset tomt', async (t) => {
+  const app = await open(t, { settings: [] });
+  const form = app.page.locator('form', { hasText: 'Ny kund' });
+  assert.equal(await form.getByLabel('Timpris (kr)').inputValue(), '');
+});
+
+test('dubblettnamn visar databasens mening och behåller texten', async (t) => {
+  const app = await open(t, {
+    post: () => ({ status: 400, json: { code: 'ZB400', message: 'Det finns redan en kund som heter Kund AB.' } }),
+  });
+  const { page } = app;
+  const form = page.locator('form', { hasText: 'Ny kund' });
+  await form.getByLabel('Namn').fill('Kund AB');
+  await form.getByLabel('Timpris (kr)').fill('1 250');
+  await form.getByRole('button', { name: 'Lägg till kund' }).click();
+  await form.getByRole('alert').filter({ hasText: 'Det finns redan en kund som heter Kund AB.' }).waitFor();
+  assert.equal(await form.getByLabel('Namn').inputValue(), 'Kund AB');
+  assert.equal(await form.getByLabel('Timpris (kr)').inputValue(), '1 250');
+  assert.equal(await form.getByRole('button', { name: 'Lägg till kund' }).isDisabled(), false);
+  assert.deepEqual(app.errors, []);
+});
+
+test('projekt utan eget pris visar Kundens pris', async (t) => {
+  const app = await open(t, {
+    customers: [CUSTOMER],
+    projects: [LOPANDE, { id: 11, customer_id: 1, name: 'Förstudie', hourly_rate_ore: 150000, is_active: true }],
+  });
+  const card = app.page.getByRole('region', { name: 'Kund AB' });
+  const rows = card.locator('form').filter({ has: app.page.getByLabel('Projekt', { exact: true }) });
+  assert.equal(await rows.count(), 2);
+  assert.equal(await rows.nth(0).getByPlaceholder('Kundens pris').inputValue(), '');
+  assert.equal(await rows.nth(1).getByLabel('Timpris (kr)').inputValue(), '1 500');
+});
+
+test('ogiltigt pris skickas inte', async (t) => {
+  const app = await open(t, {});
+  const form = app.page.locator('form', { hasText: 'Ny kund' });
+  await form.getByLabel('Namn').fill('Kund AB');
+  for (const bad of ['tio', '0']) {
+    await form.getByLabel('Timpris (kr)').fill(bad);
+    await form.getByRole('button', { name: 'Lägg till kund' }).click();
+    await form.getByRole('alert').filter({ hasText: 'Skriv timpriset i kronor, t.ex. 1 000.' }).waitFor();
+  }
+  assert.deepEqual(writes(app), []);
+});
+
+test('ogiltigt betalvillkor skickas inte', async (t) => {
+  const app = await open(t, {});
+  const form = app.page.locator('form', { hasText: 'Ny kund' });
+  await form.getByLabel('Namn').fill('Kund AB');
+  await form.getByLabel('Timpris (kr)').fill('1000');
+  await form.getByLabel('Betalvillkor (dagar)').fill('30,5');
+  await form.getByRole('button', { name: 'Lägg till kund' }).click();
+  await form.getByRole('alert').filter({ hasText: 'Betalvillkoret måste vara ett heltal.' }).waitFor();
+  assert.deepEqual(writes(app), []);
+});
+
+test('redigering skickar ändrade fält och inaktiva kunder ligger under Inaktiva', async (t) => {
+  const old = { ...CUSTOMER, id: 2, name: 'Gamla Kund AB', is_active: false };
+  const app = await open(t, {
+    customers: [CUSTOMER, old],
+    projects: [LOPANDE],
+    patch: () => ({ json: [{ ...CUSTOMER, hourly_rate_ore: 130000 }] }),
+  });
+  const { page } = app;
+  assert.equal(await page.getByRole('heading', { name: 'Inaktiva' }).count(), 1);
+  const card = page.getByRole('region', { name: 'Kund AB', exact: true });
+  await card.getByLabel('Timpris (kr)').first().fill('1 300');
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await waitUntil(() => writes(app).length === 1);
+  const [patch] = writes(app);
+  assert.match(patch.path, /^\/rest\/v1\/customers\?id=eq\.1/);
+  assert.deepEqual(patch.body, { name: 'Kund AB', hourly_rate_ore: 130000, payment_terms_days: 30, is_active: true });
+  assert.deepEqual(app.errors, []);
+});
+
+test('nytt projekt utan pris skickar null', async (t) => {
+  const app = await open(t, { customers: [CUSTOMER], projects: [LOPANDE] });
+  const { page } = app;
+  const form = page.locator('form', { hasText: 'Nytt projekt' });
+  await form.getByLabel('Nytt projekt').fill('Förstudie');
+  await form.getByRole('button', { name: 'Lägg till projekt' }).click();
+  await waitUntil(() => writes(app).length === 1);
+  const [post] = writes(app);
+  assert.match(post.path, /^\/rest\/v1\/projects/);
+  assert.deepEqual(post.body, { customer_id: 1, name: 'Förstudie', hourly_rate_ore: null });
+});
