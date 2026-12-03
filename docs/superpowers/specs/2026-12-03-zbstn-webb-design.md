@@ -1,7 +1,7 @@
 # Zbstn – design för webbversionen
 
 Datum: 2026-12-03
-Status: utkast, väntar på ägarens godkännande
+Status: godkänd av ägaren 2026-12-03
 
 > Repot är publikt. Det här dokumentet innehåller inga riktiga kundnamn,
 > priser, timmar, anteckningar eller bolagsuppgifter. Exempel använder
@@ -309,7 +309,7 @@ recurring_skips   recurring_expense_id, period_start
   Felet listar vad som saknas.
 - **Fakturadatum** får inte vara tidigare än det senaste fakturadatumet
   bland numrerade fakturor, inklusive kreditfakturor. Felmeddelandet anger
-  det datumet. (Gäller tills ägaren säger annat, se Öppna frågor.)
+  det datumet. (Ägarens beslut 2026-12-03.)
 - Kunduppgifterna sparas på fakturan (`customer_snapshot`) när den utfärdas.
   En utfärdad faktura visar alltid ögonblicksbilden, och ett utkast visar
   kundens nuvarande uppgifter.
@@ -571,8 +571,6 @@ direkt följd. Etapp 3 och 4 får egna planer senare.
 
 ## Öppna frågor till ägaren (stoppar inte etapp 1)
 
-- Får fakturadatumet aldrig vara tidigare än föregående fakturas datum?
-  Regeln gäller tills vidare.
 - Fakturans innehåll stäms av med den som sköter bokföringen innan första
   riktiga fakturan.
 
