@@ -202,6 +202,17 @@ test('insert, update och remove skickar Prefer return=representation', async () 
   assert.equal(calls[0].headers['Content-Type'], 'application/json');
 });
 
+test('upsert skickar merge-duplicates och exakt de kolumner som anges', async () => {
+  const { api, calls } = setup(() => json(201, [{ owner_id: 'user-1', default_hourly_rate_ore: 100000 }]));
+  const rows = await api.upsert('company_settings', { default_hourly_rate_ore: 100000 });
+  assert.deepEqual(rows, [{ owner_id: 'user-1', default_hourly_rate_ore: 100000 }]);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].url, `${URL_}/rest/v1/company_settings`);
+  assert.equal(calls[0].headers.Prefer, 'return=representation,resolution=merge-duplicates');
+  assert.equal(calls[0].headers['Content-Type'], 'application/json');
+  assert.equal(calls[0].body, JSON.stringify({ default_hourly_rate_ore: 100000 }));
+});
+
 test('rpc skickar argumenten och klarar tomt svar', async () => {
   const { api, calls } = setup(({ url }) => (url.endsWith('/rpc/count') ? json(200, 3) : new Response(null, { status: 204 })));
   assert.equal(await api.rpc('count', { p_year: 2026 }), 3);

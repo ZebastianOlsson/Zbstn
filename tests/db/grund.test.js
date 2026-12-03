@@ -207,3 +207,31 @@ test('klienten kan inte sätta import_batch_id', async () => {
   await assert.rejects(A().q('update time_entries set import_batch_id = null'), denied);
   await assert.rejects(A().q("insert into import_batches (source_text, entry_count) values ('x', 0)"), denied);
 });
+
+test('inställningar: upsert som inloggad ger en rad och sparar en kolumn i taget', async () => {
+  const upsertRate = (ore) => A().q(
+    `insert into company_settings (default_hourly_rate_ore) values ($1)
+     on conflict (owner_id) do update set default_hourly_rate_ore = excluded.default_hourly_rate_ore`, [ore]);
+  const upsertBackup = (ts) => A().q(
+    `insert into company_settings (last_backup_at) values ($1)
+     on conflict (owner_id) do update set last_backup_at = excluded.last_backup_at`, [ts]);
+
+  await upsertRate(100000);
+  await upsertRate(125000);
+  let rows = await A().q('select owner_id, default_hourly_rate_ore, last_backup_at from company_settings');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].owner_id, USER_A);
+  assert.equal(Number(rows[0].default_hourly_rate_ore), 125000);
+  assert.equal(rows[0].last_backup_at, null);
+
+  await upsertBackup('2026-12-03T10:00:00Z');
+  rows = await A().q('select default_hourly_rate_ore, last_backup_at from company_settings');
+  assert.equal(rows.length, 1);
+  assert.equal(Number(rows[0].default_hourly_rate_ore), 125000);
+  assert.equal(rows[0].last_backup_at.toISOString(), '2026-12-03T10:00:00.000Z');
+
+  await upsertRate(90000);
+  rows = await A().q('select default_hourly_rate_ore, last_backup_at from company_settings');
+  assert.equal(Number(rows[0].default_hourly_rate_ore), 90000);
+  assert.equal(rows[0].last_backup_at.toISOString(), '2026-12-03T10:00:00.000Z');
+});

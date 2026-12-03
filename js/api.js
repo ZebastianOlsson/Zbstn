@@ -196,6 +196,11 @@ export function createApi({ url, key, storage = globalThis.localStorage, fetch =
     return request(rest(table), jsonInit('POST', rowOrRows, representation));
   }
 
+  /** Infogar raden eller slår ihop den med den som redan finns (konflikt på primärnyckeln). Skicka aldrig owner_id. */
+  function upsert(table, row) {
+    return request(rest(table), jsonInit('POST', row, { Prefer: 'return=representation,resolution=merge-duplicates' }));
+  }
+
   function update(table, filter, patch) {
     return request(rest(table, filter), jsonInit('PATCH', patch, representation));
   }
@@ -234,7 +239,7 @@ export function createApi({ url, key, storage = globalThis.localStorage, fetch =
 
   return {
     signIn, signOut, session, onSignedOut,
-    select, selectAll, insert, update, remove, rpc,
+    select, selectAll, insert, upsert, update, remove, rpc,
     upload, signedUrl,
   };
 }

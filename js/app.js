@@ -1,6 +1,8 @@
 // Start, inloggningsspärr, hash-routing och navigering.
 import { createApi } from './api.js';
 import { todayIso } from './core/format.js';
+import { backupDue } from './core/backup.js';
+import { BACKUP_DONE_EVENT } from './views/settings.js';
 import { h, lockup, showError, errorText, confirmDialog } from './ui.js';
 import * as login from './views/login.js';
 
@@ -17,6 +19,7 @@ export const routes = {
   '/tid': () => import('./views/time.js'),
   '/tid/import': () => import('./views/import.js'),
   '/kunder': () => import('./views/customers.js'),
+  '/installningar': () => import('./views/settings.js'),
 };
 
 const NAV = [
@@ -94,13 +97,30 @@ function start() {
       if (await mayLeave(null)) api.signOut();
     } }, 'Logga ut');
     const links = NAV.map((item) => h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label)));
-    const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' });
+    const reminder = h('div', { class: 'zb-reminder', role: 'status', hidden: true },
+      h('span', {}, 'Det är mer än 30 dagar sedan du laddade ned en säkerhetskopia. '),
+      h('a', { href: '#/installningar' }, 'Gå till Inställningar'));
+    const view = h('div', { class: 'zb-main__view' });
+    const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' }, reminder, view);
     const nav = h('nav', { class: 'zb-nav zb-on-green', 'aria-label': 'Huvudmeny' },
       h('a', { href: START, class: 'zb-nav__brand' }, lockup()),
       h('ul', { class: 'zb-nav__links' }, links),
       logout);
     root.replaceChildren(h('div', { class: 'zb-app' }, nav, main));
-    return { nav, main };
+    return { nav, main: view, reminder };
+  }
+
+  /**
+   * Laddar inställningarna en gång när layouten byggs och visar påminnelsen om säkerhetskopian är gammal.
+   * Ett fel här får aldrig störa appen: då visas ingen påminnelse.
+   */
+  async function loadReminder(built) {
+    try {
+      const [settings] = await api.selectAll('company_settings', 'select=last_backup_at&order=owner_id');
+      if (layout === built) built.reminder.hidden = !backupDue(settings?.last_backup_at ?? null, todayIso());
+    } catch (err) {
+      console.error('Kunde inte läsa inställningarna för påminnelsen', err);
+    }
   }
 
   function markActive(path) {
@@ -125,7 +145,10 @@ function start() {
       location.replace(START); // hashchange ritar om
       return;
     }
-    layout ??= buildLayout();
+    if (!layout) {
+      layout = buildLayout();
+      loadReminder(layout);
+    }
     markActive(path);
 
     const { main } = layout;
@@ -159,6 +182,10 @@ function start() {
     }
   }
 
+  // Inställningssidan skickar händelsen efter en lyckad säkerhetskopia: påminnelsen försvinner utan omladdning.
+  window.addEventListener(BACKUP_DONE_EVENT, (event) => {
+    if (layout) layout.reminder.hidden = !backupDue(event.detail.lastBackupAt, todayIso());
+  });
   api.onSignedOut(() => render());
   window.addEventListener('hashchange', async () => {
     const target = location.hash;
