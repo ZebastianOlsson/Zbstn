@@ -286,12 +286,13 @@ test('signIn med fel lösenord', async () => {
 test('signOut raderar sessionen även när utloggningen misslyckas', async (t) => {
   quietConsole(t);
   const { api, calls, storage } = setup(() => { throw new TypeError('Failed to fetch'); });
-  let signedOut = 0;
-  api.onSignedOut(() => { signedOut += 1; });
+  const events = [];
+  api.onSignedOut((event) => { events.push(event); });
   await api.signOut();
   assert.equal(storage.getItem('zb.session'), null);
-  assert.equal(signedOut, 1);
-  assert.equal(calls[0].url, `${URL_}/auth/v1/logout`);
+  assert.deepEqual(events, [{ voluntary: true }]);
+  // Bara den här enheten loggas ut; andra enheter och flikar behåller sina sessioner hos Supabase.
+  assert.equal(calls[0].url, `${URL_}/auth/v1/logout?scope=local`);
   assert.equal(calls[0].headers.Authorization, 'Bearer access-1');
 });
 
@@ -317,10 +318,11 @@ for (const [status, body] of [
   test(`förnyelse avvisad med ${status} loggar ut`, async (t) => {
     quietConsole(t);
     const { api, storage } = refreshFails(() => json(status, body));
-    let signedOut = 0;
-    api.onSignedOut(() => { signedOut += 1; });
+    const events = [];
+    api.onSignedOut((event) => { events.push(event); });
     await assert.rejects(api.select('customers', ''), { message: 'Du har loggats ut. Logga in igen.' });
-    assert.equal(signedOut, 1);
+    // Ofrivillig utloggning: appen behåller sidan och det ägaren skrivit.
+    assert.deepEqual(events, [{ voluntary: false }]);
     assert.equal(storage.getItem('zb.session'), null);
   });
 }

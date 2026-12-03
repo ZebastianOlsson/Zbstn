@@ -58,18 +58,20 @@ export function createApi({ url, key, storage = globalThis.localStorage, fetch =
     return value;
   }
 
-  function endSession() {
+  /** voluntary: ägaren loggade ut själv (Logga ut). Annars avvisades sessionen, t.ex. efter utloggning på en annan enhet. */
+  function endSession(voluntary) {
     storage.removeItem(SESSION_KEY);
-    for (const cb of [...signedOutListeners]) cb();
+    for (const cb of [...signedOutListeners]) cb({ voluntary });
   }
 
+  /** cb({ voluntary }) anropas när sessionen tar slut. */
   function onSignedOut(cb) {
     signedOutListeners.add(cb);
     return () => signedOutListeners.delete(cb);
   }
 
   function signedOutError() {
-    endSession();
+    endSession(false);
     return new ApiError(MESSAGES.signedOut, { status: 401 });
   }
 
@@ -160,13 +162,16 @@ export function createApi({ url, key, storage = globalThis.localStorage, fetch =
     return saveSession(res.body);
   }
 
-  /** Loggar ut lokalt direkt. Utloggningen hos Supabase är ett försök som får misslyckas. */
+  /**
+   * Loggar ut lokalt direkt. Utloggningen hos Supabase är ett försök som får misslyckas. scope=local loggar bara
+   * ut den här sessionen; standard (global) skulle logga ut ägarens andra enheter och flikar mitt i arbetet.
+   */
   async function signOut() {
     const current = session();
-    endSession();
+    endSession(true);
     if (!current) return;
     try {
-      await send('/auth/v1/logout', { method: 'POST' }, current.accessToken);
+      await send('/auth/v1/logout?scope=local', { method: 'POST' }, current.accessToken);
     } catch {
       // Sessionen är redan borta lokalt.
     }

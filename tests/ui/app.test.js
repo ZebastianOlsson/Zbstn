@@ -100,7 +100,8 @@ test('Logga ut visar inloggningen och raderar sessionen', async (t) => {
   await page.getByRole('button', { name: 'Logga ut' }).click();
   await page.getByRole('button', { name: 'Logga in' }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('zb.session')), null);
-  const logout = await waitFor(() => app.requests.find((r) => r.path === '/auth/v1/logout'));
+  const logout = await waitFor(() => app.requests.find((r) => r.path.startsWith('/auth/v1/logout')));
+  assert.equal(logout.path, '/auth/v1/logout?scope=local');
   assert.equal(logout.headers.authorization, 'Bearer test-access');
   assert.deepEqual(app.errors, []);
 });

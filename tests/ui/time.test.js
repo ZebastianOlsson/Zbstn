@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openApp } from './harness.js';
+import { openApp, TEST_SESSION } from './harness.js';
 
 const NOW = '2026-12-03T10:00:00Z';
 const NETWORK = 'Kunde inte nå databasen. Kontrollera uppkopplingen och försök igen.';
@@ -69,9 +69,9 @@ function fakeDb({ entries = [], customers = [KUND, EXEMPEL], projects = [LOPANDE
   return { db, routes };
 }
 
-async function open(t, { entries, customers, projects, hooks, hash = '#/tid', now = NOW, before } = {}) {
+async function open(t, { entries, customers, projects, hooks, hash = '#/tid', now = NOW, before, routes = [] } = {}) {
   const fake = fakeDb({ entries, customers, projects, hooks });
-  const app = await openApp({ hash, now, routes: fake.routes });
+  const app = await openApp({ hash, now, routes: [...routes, ...fake.routes] });
   t.after(app.close);
   if (before) {
     await app.page.evaluate(before);
@@ -779,5 +779,85 @@ test('lägg ihop när posten hunnit faktureras sparar inget och behåller texten
   await quick.getByText('Posten har hunnit faktureras och kan inte ändras. Spara igen.').waitFor();
   assert.deepEqual(writes(app), []);
   assert.equal(await quick.getByLabel('Timmar').inputValue(), '2');
+  assert.deepEqual(app.errors, []);
+});
+
+// ---- Utloggad mitt i arbetet ----
+
+test('utloggad när en redigering sparas: inloggningen läggs över sidan, texten ligger kvar och nytt försök sparar', async (t) => {
+  let expired = true;
+  const app = await open(t, {
+    entries: [entry(5, '2026-12-03', 450, '- a')],
+    // Åtkomstnyckeln har gått ut och refresh token har dragits tillbaka (utloggad på en annan enhet).
+    hooks: { patch: () => (expired ? { status: 401, json: { code: 'PGRST301', message: 'JWT expired' } } : null) },
+    routes: [
+      {
+        method: 'POST', path: /^\/auth\/v1\/token\?grant_type=refresh_token$/,
+        reply: () => ({ status: 400, json: { error: 'invalid_grant', error_description: 'Invalid Refresh Token' } }),
+      },
+      {
+        method: 'POST', path: /^\/auth\/v1\/token\?grant_type=password$/,
+        reply: () => {
+          expired = false;
+          return { json: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600, user: { id: TEST_SESSION.userId } } };
+        },
+      },
+    ],
+  });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('9');
+  await editor.getByLabel('Anteckningar').fill('- ändrad');
+  await editor.getByRole('button', { name: 'Spara' }).click();
+
+  const overlay = page.getByRole('dialog', { name: 'Logga in' });
+  await overlay.getByText('Du har loggats ut. Logga in igen för att fortsätta.').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('zb.session')), null);
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  assert.equal(await editor.getByLabel('Anteckningar').inputValue(), '- ändrad');
+  assert.equal(await page.getByRole('navigation').count(), 1);
+
+  await overlay.getByLabel('E-post').fill('kund@example.com');
+  await overlay.getByLabel('Lösenord').fill('hemligt');
+  await overlay.getByRole('button', { name: 'Logga in' }).click();
+  await overlay.waitFor({ state: 'detached' });
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  assert.equal(await editor.getByLabel('Anteckningar').inputValue(), '- ändrad');
+
+  await editor.getByRole('button', { name: 'Spara' }).click();
+  await rowFor(page, '9 h').waitFor();
+  assert.equal(await editor.count(), 0);
+  const patches = writes(app).filter((r) => r.method === 'PATCH');
+  assert.equal(patches.length, 2);
+  assert.equal(patches[1].headers.authorization, 'Bearer access-2');
+  assert.deepEqual(patches[1].body, { date: '2026-12-03', project_id: 10, minutes: 540, notes: '- ändrad' });
+  assert.deepEqual(app.errors, []);
+});
+
+test('utloggad utan osparad inmatning: efter inloggningen ritas sidan om', async (t) => {
+  let expired = true;
+  const app = await open(t, {
+    routes: [
+      { path: /^\/rest\/v1\/time_entries\?/, reply: () => (expired ? { status: 401, json: { code: 'PGRST301' } } : { json: [] }) },
+      { method: 'POST', path: /^\/auth\/v1\/token\?grant_type=refresh_token$/, reply: () => ({ status: 401, json: { code: 'refresh_token_not_found' } }) },
+      {
+        method: 'POST', path: /^\/auth\/v1\/token\?grant_type=password$/,
+        reply: () => {
+          expired = false;
+          return { json: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600, user: { id: TEST_SESSION.userId } } };
+        },
+      },
+    ],
+  });
+  const { page } = app;
+  const overlay = page.getByRole('dialog', { name: 'Logga in' });
+  await overlay.waitFor();
+  await overlay.getByLabel('E-post').fill('kund@example.com');
+  await overlay.getByLabel('Lösenord').fill('hemligt');
+  await overlay.getByRole('button', { name: 'Logga in' }).click();
+  await overlay.waitFor({ state: 'detached' });
+  await page.getByText('Ingen tid i december 2026.').waitFor();
+  assert.equal(await page.getByText('Du har loggats ut').count(), 0);
   assert.deepEqual(app.errors, []);
 });

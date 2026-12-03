@@ -152,6 +152,12 @@ a { color: var(--zb-green); }
 }
 
 .zb-login__card .zb-lockup { margin-bottom: 2rem; }
+.zb-login__reason { margin: 0; }
+
+/* Inloggningen ovanpå sidan efter en ofrivillig utloggning: kortet är rutan. */
+.zb-dialog.zb-login-overlay { padding: 0; border: 0; background: none; max-width: min(400px, calc(100vw - 2rem)); }
+.zb-login-overlay .zb-login__card { display: grid; gap: 1rem; }
+.zb-login-overlay .zb-login__card .zb-lockup { margin-bottom: 1rem; }
 
 /* ---------- Formulär ---------- */
 

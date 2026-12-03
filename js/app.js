@@ -9,6 +9,7 @@ import * as login from './views/login.js';
 const START = '#/tid';
 const LEAVE_QUESTION = 'Du har osparade ändringar. Lämna sidan ändå?';
 const LEAVE_OPTIONS = { confirmText: 'Lämna', cancelText: 'Stanna' };
+const SIGNED_OUT_REASON = 'Du har loggats ut. Logga in igen för att fortsätta.';
 
 /**
  * Sidorna. Nyckeln är sökvägen i adressen efter '#', där ':namn' är en parameter (t.ex. '/fakturor/:id').
@@ -78,6 +79,8 @@ function start() {
   let leaveGuard = null;
   let shownHash = location.hash;
   let approvedHash = null; // adressen som en vy själv bett om via navigate (vyn har redan frågat)
+  let shownUserId = null; // den inloggade när sidan ritades
+  let signInOverlay = null; // inloggningsrutan ovanpå sidan efter en ofrivillig utloggning
 
   /** target = { path } för en ny adress i appen, eller null när appen lämnas (Logga ut, stängd flik). */
   const hasUnsaved = (target) => Boolean(leaveGuard?.(target));
@@ -135,15 +138,48 @@ function start() {
     }
   }
 
+  /**
+   * Ofrivillig utloggning (sessionen avvisades): sidan och allt som ägaren skrivit ligger kvar, och inloggningen
+   * visas i en ruta ovanpå. Efter inloggningen stängs rutan och ägaren kan spara igen. Sidan ritas om bara när
+   * inget osparat finns, eller när någon annan loggade in.
+   */
+  function showSignInOverlay() {
+    if (signInOverlay) return;
+    const { card, heading, focus } = login.loginCard({
+      api,
+      reason: SIGNED_OUT_REASON,
+      onSignedIn: () => {
+        closeSignInOverlay();
+        if (api.session()?.userId !== shownUserId || !hasUnsaved(null)) render();
+      },
+    });
+    const dialog = h('dialog', { class: 'zb-dialog zb-login-overlay', 'aria-labelledby': heading.id }, card);
+    // Esc stänger inte rutan: utan inloggning går inget att spara.
+    dialog.addEventListener('cancel', (event) => event.preventDefault());
+    document.body.append(dialog);
+    dialog.showModal();
+    signInOverlay = dialog;
+    focus();
+  }
+
+  function closeSignInOverlay() {
+    signInOverlay?.close();
+    signInOverlay?.remove();
+    signInOverlay = null;
+  }
+
   async function render() {
+    if (!api.session() && signInOverlay) return; // sidan ligger kvar under inloggningsrutan
     const current = ++renderCount;
     leaveGuard = null;
     shownHash = location.hash;
     if (!api.session()) {
       layout = null;
+      shownUserId = null;
       await login.render(root, { api, onSignedIn: () => render() });
       return;
     }
+    shownUserId = api.session().userId;
     const { path, query } = parseHash(location.hash);
     if (path === '/') {
       location.replace(START); // hashchange ritar om
@@ -190,9 +226,22 @@ function start() {
   window.addEventListener(BACKUP_DONE_EVENT, (event) => {
     if (layout) layout.reminder.hidden = !backupDue(event.detail.lastBackupAt, todayIso());
   });
-  api.onSignedOut(() => render());
+  api.onSignedOut(({ voluntary }) => {
+    // Logga ut, eller ingen sida att behålla: inloggningssidan.
+    if (voluntary || !layout) {
+      closeSignInOverlay();
+      render();
+      return;
+    }
+    showSignInOverlay();
+  });
   window.addEventListener('hashchange', async () => {
     const target = location.hash;
+    if (signInOverlay) {
+      // Bakåt eller en inskriven adress medan inloggningsrutan visas: sidan och inmatningen ligger kvar.
+      if (target !== shownHash) history.replaceState(history.state, '', shownHash || location.pathname);
+      return;
+    }
     const approved = target === approvedHash;
     approvedHash = null;
     const next = { path: parseHash(target).path };
