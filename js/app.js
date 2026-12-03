@@ -15,6 +15,7 @@ const LEAVE_OPTIONS = { confirmText: 'Lämna', cancelText: 'Stanna' };
  */
 export const routes = {
   '/tid': () => import('./views/time.js'),
+  '/tid/import': () => import('./views/import.js'),
   '/kunder': () => import('./views/customers.js'),
 };
 

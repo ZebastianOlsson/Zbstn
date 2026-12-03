@@ -306,3 +306,97 @@ a { color: var(--zb-green); }
   .zb-time__row { grid-template-columns: auto auto minmax(0, 1fr) auto; }
   .zb-time__notes { grid-column: 1 / -1; white-space: normal; }
 }
+
+/* ---------- Import ---------- */
+
+.zb-import { display: grid; gap: 1.5rem; max-width: 1100px; }
+.zb-import__paste { padding: 1.25rem; }
+.zb-import__paste textarea { min-height: 14rem; font-size: var(--zb-size-small); }
+
+.zb-import__done {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--zb-border);
+  border-left: 4px solid var(--zb-green);
+  border-radius: 6px;
+  background: var(--zb-card);
+}
+.zb-import__done[hidden] { display: none; }
+
+.zb-import__preview { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 1.5rem; }
+
+.zb-import__section { padding: 1.25rem; display: grid; gap: 1rem; min-width: 0; }
+.zb-import__section > h2 { margin: 0; color: var(--zb-heading); }
+.zb-import__issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; font-size: var(--zb-size-small); }
+.zb-import__issues code { font-family: inherit; color: var(--zb-text-muted); }
+.zb-import__target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem 1rem;
+  max-width: 40rem;
+}
+.zb-field select:disabled { background: var(--zb-card); color: var(--zb-text-muted); }
+
+.zb-import__tablewrap { overflow-x: auto; }
+.zb-import__table {
+  width: 100%;
+  min-width: 46rem;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--zb-size-small);
+}
+.zb-import__table th {
+  font-weight: 600;
+  font-size: var(--zb-size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--zb-text-muted);
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 2px solid var(--zb-green);
+  white-space: nowrap;
+}
+.zb-import__table td { padding: 0.5rem; border-top: 1px solid var(--zb-border); vertical-align: top; }
+.zb-import__table input[type="text"] {
+  font: inherit;
+  color: var(--zb-text);
+  background: var(--zb-white);
+  border: 1px solid var(--zb-border);
+  border-radius: 6px;
+  padding: 0.35em 0.5em;
+}
+.zb-import__table input[type="text"]:focus-visible,
+.zb-import__table input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--zb-green);
+  outline-offset: 1px;
+}
+.zb-import__tickcol { width: 5.5rem; text-align: center; }
+.zb-import__datecol { width: 9.5rem; }
+.zb-import__hourscol { width: 6.5rem; }
+.zb-import__flagcol { width: 14rem; }
+.zb-import__date { width: 8.5rem; }
+.zb-import__hours { width: 5rem; }
+.zb-import__table input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0.35em 0 0; accent-color: var(--zb-green); }
+.zb-import__row--off .zb-import__notes { color: var(--zb-text-muted); }
+.zb-import__notes { line-height: 1.5; overflow-wrap: anywhere; }
+.zb-import__notes ul { margin: 0; padding-left: 1.1rem; }
+.zb-import__notes > ul { padding-left: 1rem; }
+
+.zb-import__flags { margin: 0; }
+.zb-import__flags .zb-flag { margin: 0 0.3rem 0.3rem 0; }
+.zb-flag { border: 1px solid transparent; white-space: nowrap; cursor: help; }
+.zb-flag--error { background: var(--zb-card); border-color: var(--zb-danger); color: var(--zb-danger); }
+.zb-flag--warning { background: var(--zb-yellow); color: var(--zb-ink); }
+.zb-flag--info { background: var(--zb-linen); color: var(--zb-ink); }
+
+.zb-import__footer { padding: 1rem 1.25rem; display: grid; gap: 0.75rem; }
+.zb-import__footline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
+.zb-import__summary { margin: 0; font-weight: 600; }
+.zb-import__reason { margin: 0; color: var(--zb-text-muted); }
+.zb-import__reason[hidden] { display: none; }
+.zb-import__footline .zb-btn { margin-left: auto; }
+
+/* Dator: sidfoten med knappen ligger kvar i nederkant när månaderna rullas förbi. */
+@media (min-width: 900px) {
+  .zb-import__footer { position: sticky; bottom: 1rem; z-index: 1; }
+}

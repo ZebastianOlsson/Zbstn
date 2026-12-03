@@ -81,7 +81,7 @@ test('navigeringen har Tid, Import, Kunder och Inställningar', async (t) => {
   await nav.getByRole('link', { name: 'Import' }).click();
   await nav.locator('a[aria-current="page"]', { hasText: 'Import' }).waitFor();
   assert.equal(await page.evaluate(() => location.hash), '#/tid/import');
-  await page.getByText('Sidan finns inte.').waitFor();
+  await page.getByRole('heading', { name: 'Importera dagbok' }).waitFor();
   assert.equal(await nav.getByRole('link', { name: 'Tid', exact: true }).getAttribute('aria-current'), null);
   assert.deepEqual(app.errors, []);
 });
