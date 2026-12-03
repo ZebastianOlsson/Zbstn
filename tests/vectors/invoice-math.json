@@ -6,7 +6,9 @@
     { "minutes": 1, "rate": 30, "amount": 1 },
     { "minutes": -1, "rate": 30, "amount": -1 },
     { "minutes": -450, "rate": 100000, "amount": -750000 },
-    { "minutes": 0, "rate": 100000, "amount": 0 }
+    { "minutes": 0, "rate": 100000, "amount": 0 },
+    { "minutes": -1, "rate": 100000, "amount": -1667 },
+    { "minutes": -1, "rate": 125050, "amount": -2084 }
   ],
   "totals": [
     { "amounts": [750000], "exVat": 750000, "vat": 187500, "rounding": 0, "total": 937500 },
@@ -18,6 +20,7 @@
     { "amounts": [-1667], "exVat": -1667, "vat": -417, "rounding": -16, "total": -2100 },
     { "amounts": [-750000], "exVat": -750000, "vat": -187500, "rounding": 0, "total": -937500 },
     { "amounts": [-40], "exVat": -40, "vat": -10, "rounding": -50, "total": -100 },
-    { "amounts": [-1000002], "exVat": -1000002, "vat": -250001, "rounding": 3, "total": -1250000 }
+    { "amounts": [-1000002], "exVat": -1000002, "vat": -250001, "rounding": 3, "total": -1250000 },
+    { "amounts": [-2, -2], "exVat": -4, "vat": -1, "rounding": 5, "total": 0 }
   ]
 }
