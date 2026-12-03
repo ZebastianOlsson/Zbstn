@@ -22,6 +22,8 @@ async function open(t, options, extra = {}) {
   const app = await openApp({ hash: '#/kunder', now: NOW, routes: routesWith(options), ...extra });
   t.after(app.close);
   await app.page.getByRole('heading', { name: 'Kunder' }).waitFor();
+  // Rubriken ritas före datat; formuläret för ny kund kommer när kunderna är hämtade.
+  await app.page.locator('form.zb-customers__new').waitFor();
   return app;
 }
 
@@ -320,4 +322,132 @@ test('misslyckat sparande behåller fakturauppgifterna', async (t) => {
   assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 1');
   assert.equal(await card.getByLabel('E-post').inputValue(), 'kund@example.com');
   await card.getByText(MISSING).waitFor(); // markeringen följer det som är sparat
+});
+
+// ---- Osparade ändringar ----
+
+const LEAVE_QUESTION = 'Du har osparade ändringar. Lämna sidan ändå?';
+const unloadBlocked = (page) => page.evaluate(() => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+});
+const navLink = (page, name) => page.getByRole('navigation').getByRole('link', { name });
+
+test('osparad adress frågar innan sidan lämnas, och Stanna behåller texten', async (t) => {
+  const app = await open(t, { customers: [CUSTOMER], projects: [LOPANDE] });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  assert.equal(await unloadBlocked(page), false);
+  await card.getByLabel('Adress').fill('Exempelgatan 1\n123 45 Exempelstad');
+  assert.equal(await unloadBlocked(page), true);
+  await navLink(page, 'Fakturor').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText(LEAVE_QUESTION).waitFor();
+  await dialog.getByRole('button', { name: 'Stanna' }).click();
+  await page.waitForFunction(() => location.hash === '#/kunder' && !document.querySelector('dialog'));
+  assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 1\n123 45 Exempelstad');
+  assert.equal(await page.getByRole('heading', { name: 'Fakturor' }).count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('sparad kund lämnar sidan utan att fråga', async (t) => {
+  const app = await open(t, {
+    customers: [CUSTOMER], projects: [LOPANDE],
+    patch: (req) => ({ json: [{ ...CUSTOMER, ...req.body }] }),
+  });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  await card.getByLabel('Adress').fill(' Exempelgatan 1 ');
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await card.getByText(MISSING).waitFor({ state: 'detached' });
+  assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 1');
+  assert.equal(await unloadBlocked(page), false);
+  await navLink(page, 'Fakturor').click();
+  await page.getByRole('heading', { name: 'Fakturor' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('ny kund, nytt projekt, projektrader och Aktiv räknas som osparade ändringar', async (t) => {
+  const app = await open(t, { customers: [CUSTOMER], projects: [LOPANDE], settings: [] });
+  const { page } = app;
+  const newCustomer = page.locator('form', { hasText: 'Ny kund' });
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  const projectRow = card.locator('form.zb-customers__project').filter({ has: page.getByLabel('Projekt', { exact: true }) });
+  const newProject = card.locator('form', { hasText: 'Nytt projekt' });
+  const changes = [
+    [newCustomer.getByLabel('Namn'), 'Kund AB', ''],
+    [newCustomer.getByLabel('Timpris (kr)'), '1 000', ''],
+    [newCustomer.getByLabel('Betalvillkor (dagar)'), '10', '30'],
+    [newCustomer.getByLabel('Adress'), 'Exempelgatan 1', ''],
+    [projectRow.getByLabel('Projekt', { exact: true }), 'Förvaltning', 'Löpande'],
+    [projectRow.getByLabel('Timpris (kr)'), '1 500', ''],
+    [newProject.getByLabel('Nytt projekt'), 'Förstudie', ''],
+    [newProject.getByLabel('Timpris (kr)'), '900', ''],
+    [card.getByLabel('Betalvillkor (dagar)'), '45', '30'],
+    [card.getByLabel('E-post'), 'kund@example.com', ''],
+  ];
+  for (const [input, changed, original] of changes) {
+    await input.fill(changed);
+    assert.equal(await unloadBlocked(page), true, changed);
+    await input.fill(original);
+    assert.equal(await unloadBlocked(page), false, original);
+  }
+  for (const box of [card.getByLabel('Aktiv').first(), projectRow.getByLabel('Aktiv')]) {
+    await box.uncheck();
+    assert.equal(await unloadBlocked(page), true);
+    await box.check();
+    assert.equal(await unloadBlocked(page), false);
+  }
+  assert.deepEqual(app.errors, []);
+});
+
+test('text som skrivs medan kunden sparas ligger kvar och räknas som osparad', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const app = await open(t, {
+    customers: [CUSTOMER], projects: [LOPANDE],
+    patch: async (req) => { await gate; return { json: [{ ...CUSTOMER, ...req.body }] }; },
+  });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  await card.getByLabel('Namn').fill(' Kund AB ');
+  await card.getByLabel('Adress').fill(' Exempelgatan 1 ');
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await waitUntil(() => writes(app).length === 1);
+  // Medan sparandet pågår: ny text i ett annat fält och en ändring i ett fält som skickades.
+  await card.getByLabel('Er referens').fill('Kund Kundsson');
+  await card.getByLabel('Adress').fill('Exempelgatan 2');
+  release();
+  await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'Kund AB'));
+  await card.getByRole('button', { name: 'Spara' }).first().waitFor();
+  assert.equal(await card.getByLabel('Namn').inputValue(), 'Kund AB');
+  assert.equal(await card.getByLabel('Er referens').inputValue(), 'Kund Kundsson');
+  assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 2');
+  assert.equal(await unloadBlocked(page), true);
+  assert.deepEqual(writes(app)[0].body.address, 'Exempelgatan 1');
+  assert.deepEqual(app.errors, []);
+});
+
+test('kund eller projekt som inte finns längre: meddelandet visas och texten ligger kvar', async (t) => {
+  const app = await open(t, {
+    customers: [CUSTOMER], projects: [LOPANDE],
+    patch: () => ({ json: [] }),
+    projectPatch: () => ({ json: [] }),
+  });
+  const { page } = app;
+  const card = page.getByRole('region', { name: 'Kund AB' });
+  await card.getByLabel('Adress').fill('Exempelgatan 1');
+  await card.getByRole('button', { name: 'Spara' }).first().click();
+  await card.locator('form').first().getByRole('alert').filter({ hasText: 'Posten finns inte längre.' }).waitFor();
+  assert.equal(await card.getByLabel('Adress').inputValue(), 'Exempelgatan 1');
+  assert.equal(await unloadBlocked(page), true);
+
+  const projectRow = card.locator('form.zb-customers__project').filter({ has: page.getByLabel('Projekt', { exact: true }) });
+  await projectRow.getByLabel('Projekt', { exact: true }).fill('Förvaltning');
+  await projectRow.getByRole('button', { name: 'Spara' }).click();
+  await projectRow.getByRole('alert').filter({ hasText: 'Posten finns inte längre.' }).waitFor();
+  assert.equal(await projectRow.getByLabel('Projekt', { exact: true }).inputValue(), 'Förvaltning');
+  assert.deepEqual(app.errors, []);
 });
