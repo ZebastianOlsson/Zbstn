@@ -1,10 +1,12 @@
 // Start, inloggningsspärr, hash-routing och navigering.
 import { createApi } from './api.js';
 import { todayIso } from './core/format.js';
-import { h, lockup, showError, errorText } from './ui.js';
+import { h, lockup, showError, errorText, confirmDialog } from './ui.js';
 import * as login from './views/login.js';
 
 const START = '#/tid';
+const LEAVE_QUESTION = 'Du har osparade ändringar. Lämna sidan ändå?';
+const LEAVE_OPTIONS = { confirmText: 'Lämna', cancelText: 'Stanna' };
 
 /**
  * Sidorna. Nyckeln är sökvägen i adressen efter '#', där ':namn' är en parameter (t.ex. '/fakturor/:id').
@@ -65,6 +67,15 @@ function start() {
   const api = createApi({ url: config.supabaseUrl, key: config.supabasePublishableKey });
   let layout = null;
   let renderCount = 0;
+  let leaveGuard = null;
+  let shownHash = location.hash;
+
+  const hasUnsaved = () => Boolean(leaveGuard?.());
+
+  /** Frågar ägaren om sidan har osparad inmatning. Svarar true om det går att lämna. */
+  function mayLeave() {
+    return hasUnsaved() ? confirmDialog(LEAVE_QUESTION, LEAVE_OPTIONS) : Promise.resolve(true);
+  }
 
   function navigate(hash) {
     if (location.hash === hash) render();
@@ -72,7 +83,9 @@ function start() {
   }
 
   function buildLayout() {
-    const logout = h('button', { type: 'button', class: 'zb-nav__logout', onclick: () => api.signOut() }, 'Logga ut');
+    const logout = h('button', { type: 'button', class: 'zb-nav__logout', onclick: async () => {
+      if (await mayLeave()) api.signOut();
+    } }, 'Logga ut');
     const links = NAV.map((item) => h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label)));
     const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' });
     const nav = h('nav', { class: 'zb-nav zb-on-green', 'aria-label': 'Huvudmeny' },
@@ -93,6 +106,8 @@ function start() {
 
   async function render() {
     const current = ++renderCount;
+    leaveGuard = null;
+    shownHash = location.hash;
     if (!api.session()) {
       layout = null;
       await login.render(root, { api, onSignedIn: () => render() });
@@ -117,7 +132,16 @@ function start() {
     try {
       const view = await route.load();
       if (current !== renderCount) return;
-      const ctx = { api, navigate, params: { ...query, ...route.params }, today: todayIso() };
+      /**
+       * setLeaveGuard(fn): vyn anger en funktion som svarar true så länge sidan har inmatning som inte är sparad.
+       * Då frågar appen innan den byter sida (annan sökväg i adressen; bara ny frågesträng räknas inte), innan
+       * Logga ut och när fliken stängs eller laddas om. Vakten tas bort när nästa sida ritas, och en vy som ritats
+       * om sätter den igen. Byten inom vyn (t.ex. ny månad via navigate) får vyn själv fråga om.
+       */
+      const setLeaveGuard = (fn) => {
+        if (current === renderCount) leaveGuard = fn;
+      };
+      const ctx = { api, navigate, setLeaveGuard, params: { ...query, ...route.params }, today: todayIso() };
       await view.render(el, ctx);
     } catch (err) {
       if (current === renderCount) showError(el, errorText(err));
@@ -125,7 +149,21 @@ function start() {
   }
 
   api.onSignedOut(() => render());
-  window.addEventListener('hashchange', () => render());
+  window.addEventListener('hashchange', async () => {
+    const target = location.hash;
+    if (hasUnsaved() && parseHash(target).path !== parseHash(shownHash).path) {
+      if (!(await mayLeave())) {
+        // Stanna: adressen återställs utan att sidan ritas om, så att inmatningen ligger kvar.
+        if (location.hash === target) history.replaceState(history.state, '', shownHash || location.pathname);
+        return;
+      }
+      if (location.hash !== target) return; // adressen har ändrats igen under frågan
+    }
+    render();
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (hasUnsaved()) event.preventDefault();
+  });
   render();
 }
 

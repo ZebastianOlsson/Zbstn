@@ -11,6 +11,7 @@ const DATE_ERROR = 'Skriv datumet som ÅÅÅÅ-MM-DD.';
 const PROJECT_ERROR = 'Välj ett projekt.';
 const DISCARD_QUESTION = 'Raden du redigerar har ändringar som inte är sparade. Vill du slänga dem?';
 const DISCARD_OPTIONS = { confirmText: 'Släng ändringarna', cancelText: 'Fortsätt redigera' };
+const EDITING_ERROR = 'Spara eller avbryt redigeringen av raden först.';
 
 /**
  * Det som skrivits i snabbinmatningen. Ligger kvar i modulen när sidan ritas om, t.ex. vid byte av månad
@@ -81,8 +82,8 @@ function saveLastProject(id) {
   }
 }
 
-/** ctx = { api, navigate, params: { m?, kund? }, today } */
-export async function render(el, { api, navigate, params, today }) {
+/** ctx = { api, navigate, setLeaveGuard, params: { m?, kund? }, today } */
+export async function render(el, { api, navigate, setLeaveGuard, params, today }) {
   const { year, month } = monthParam(params.m, today);
   const monthKey = `${year}-${String(month).padStart(2, '0')}`;
   const range = fetchRange(year, month);
@@ -169,9 +170,10 @@ export async function render(el, { api, navigate, params, today }) {
       const total = existing.reduce((sum, r) => sum + r.minutes, 0);
       const target = existing.reduce((a, b) => (b.id > a.id ? b : a));
       const label = projectLabel(target.customerName, target.projectName);
-      const choose = (button, write) => async () => {
+      const choose = (button, write, ready = () => true) => async () => {
         if (isBusy()) return;
         clearError(form);
+        if (!ready()) return;
         try {
           await busy(button, write);
         } catch (err) {
@@ -183,12 +185,27 @@ export async function render(el, { api, navigate, params, today }) {
       const separate = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost' }, 'Spara separat');
       merge.addEventListener('click', choose(merge, () => api.update('time_entries', `id=eq.${target.id}`, {
         minutes: target.minutes + entry.minutes, notes: mergeNotes(target.notes, entry.notes),
-      })));
+      }), () => mayMergeInto(target.id)));
       separate.addEventListener('click', choose(separate, () => api.insert('time_entries', entry)));
       question.replaceChildren(
         h('p', { class: 'zb-small' }, `Det finns redan ${formatHours(total)} för ${label} ${entry.date}.`),
         h('div', { class: 'zb-form__actions' }, merge, separate));
       question.hidden = false;
+    }
+
+    /**
+     * Posten som läggs ihop får inte samtidigt ha osparade ändringar i redigeringen, eftersom de annars skulle
+     * skriva över den ihoplagda summan. En öppen redigering utan ändringar stängs.
+     */
+    function mayMergeInto(id) {
+      if (state.editor?.id !== id) return true;
+      if (state.editor.dirty()) {
+        showError(form, EDITING_ERROR);
+        return false;
+      }
+      state.editor = null;
+      drawList();
+      return true;
     }
 
     /** Efter lyckat sparande: timmar och anteckningar töms, datum och projekt ligger kvar. */
@@ -203,7 +220,11 @@ export async function render(el, { api, navigate, params, today }) {
       reloadList();
     }
 
-    return { form, focus: () => fields.hours.focus() };
+    return {
+      form,
+      focus: () => fields.hours.focus(),
+      hasText: () => fields.hours.value.trim() !== '' || fields.notes.value.trim() !== '',
+    };
   }
 
   /** Poster för samma datum och projekt: ur listan om datumet ligger i det som hämtats, annars från databasen. */
@@ -402,6 +423,7 @@ export async function render(el, { api, navigate, params, today }) {
     return { id: row.id, form, dirty: () => snapshot() !== initial, focus: () => fields.hours.focus() };
   }
 
+  setLeaveGuard(() => quick.hasText() || Boolean(state.editor?.dirty()));
   el.replaceChildren(h('div', { class: 'zb-time' }, h('h1', { class: 'zb-h2' }, 'Tid'), quick.form, list));
   quick.focus();
   await reloadList();

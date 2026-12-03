@@ -470,3 +470,98 @@ test('listan som inte går att hämta visar felet men snabbinmatningen fungerar'
   await page.locator('.zb-time__list').getByRole('alert').filter({ hasText: NETWORK }).waitFor();
   assert.equal(await page.getByRole('form', { name: 'Ny tid' }).getByLabel('Timmar').count(), 1);
 });
+
+test('lägg ihop med en öppen rad som har osparade ändringar skickas inte', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a')] });
+  const { page, quick } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Anteckningar').fill('ändrad text');
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByLabel('Anteckningar').fill('ny punkt');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Spara eller avbryt redigeringen av raden först.' }).waitFor();
+  assert.deepEqual(writes(app), []);
+  assert.equal(await editor.getByLabel('Anteckningar').inputValue(), 'ändrad text');
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '1');
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'ny punkt');
+});
+
+test('lägg ihop stänger en öppen rad utan ändringar och lägger ihop', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a')] });
+  const { page, quick } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.waitFor();
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await rowFor(page, '8,5 h').waitFor();
+  assert.equal(await editor.count(), 0);
+  const [patch] = writes(app);
+  assert.deepEqual(patch.body, { minutes: 510, notes: '- a' });
+});
+
+const navLink = (page, name) => page.getByRole('navigation').getByRole('link', { name });
+const unloadBlocked = (page) => page.evaluate(() => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+});
+
+test('osparad redigering: menyn frågar, och Stanna behåller sidan och texten', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('9');
+  assert.equal(await unloadBlocked(page), true);
+  await navLink(page, 'Kunder').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+  await dialog.getByRole('button', { name: 'Stanna' }).click();
+  // Dialogen döljs innan svaret används; vänta tills adressen är återställd.
+  await page.waitForFunction(() => location.hash === '#/tid' && !document.querySelector('dialog'));
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  assert.equal(await page.getByRole('heading', { name: 'Kunder' }).count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('osparad redigering: Lämna byter sida och vakten följer inte med', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  await page.getByRole('form', { name: 'Redigera tid' }).getByLabel('Timmar').fill('9');
+  await navLink(page, 'Kunder').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Lämna' }).click();
+  await page.getByRole('heading', { name: 'Kunder' }).waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/kunder');
+  assert.equal(await unloadBlocked(page), false);
+});
+
+test('sida utan osparad inmatning byter sida utan fråga', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click(); // öppen men orörd redigering
+  assert.equal(await unloadBlocked(page), false);
+  await navLink(page, 'Kunder').click();
+  await page.getByRole('heading', { name: 'Kunder' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+});
+
+test('text i snabbinmatningen: Logga ut frågar först', async (t) => {
+  const app = await open(t);
+  const { page, quick } = app;
+  await quick.getByLabel('Anteckningar').fill('påbörjad dag');
+  await page.getByRole('button', { name: 'Logga ut' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Stanna' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.notEqual(await page.evaluate(() => localStorage.getItem('zb.session')), null);
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'påbörjad dag');
+  await page.getByRole('button', { name: 'Logga ut' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Lämna' }).click();
+  await page.getByRole('button', { name: 'Logga in' }).waitFor();
+});
