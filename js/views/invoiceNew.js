@@ -56,6 +56,8 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
   const message = h('p', { class: 'zb-body zb-invoice-new__message' });
   const tableBody = h('tbody');
   const totals = h('table', { class: 'zb-invoice__totals' });
+  // Radernas belopp avrundas var för sig, men summan räknas per projekt (som på fakturan).
+  const approxNote = h('p', { class: 'zb-small zb-invoice-new__note' }, 'Summan räknas per projekt och kan skilja några öre från raderna.');
   const list = h('section', { class: 'zb-invoice-new__entries', 'aria-label': 'Ofakturerad tid', 'data-state': 'idle' },
     message,
     h('div', { class: 'zb-invoice__tablewrap' },
@@ -66,8 +68,9 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
           h('th', { scope: 'col' }, 'Projekt'),
           h('th', { scope: 'col', class: 'zb-num' }, 'Timmar'),
           h('th', { scope: 'col' }, 'Anteckningar'),
-          h('th', { scope: 'col', class: 'zb-num' }, 'Belopp'))),
+          h('th', { scope: 'col', class: 'zb-num' }, 'Belopp (ca)'))),
         tableBody)),
+    approxNote,
     totals);
 
   const create = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Skapa utkast');
@@ -112,6 +115,7 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
         h('td', { class: 'zb-num' }, formatKronor(lineAmount(e.minutes, e.rateOre))));
     }));
     tableBody.closest('table').hidden = entries.length === 0;
+    approxNote.hidden = entries.length === 0;
     drawTotals();
   }
 

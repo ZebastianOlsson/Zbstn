@@ -5,7 +5,8 @@ import { lineAmount, invoiceTotals } from '../../js/core/invoice.js';
 
 const NOW = '2026-12-03T10:00:00Z';
 const USER = TEST_SESSION.userId;
-const ISSUE_QUESTION = 'Utfärda faktura? Numret sätts och fakturan kan inte ändras efteråt.';
+const ISSUE_QUESTION = 'Utfärda faktura med fakturadatum 2026-12-03 och förfallodatum 2027-01-02? Numret sätts och fakturan kan inte ändras efteråt.';
+const FUTURE_DATE = 'Fakturadatumet kan inte vara senare än idag.';
 const PDF_FAILED = 'Fakturan är utfärdad, men PDF:en kunde inte sparas.';
 
 const SETTINGS = {
@@ -419,6 +420,10 @@ test('ny faktura: förvald period och summa', async (t) => {
     [true, '2026-11-03', 'Löpande', '4,5 h', 'Möte med beställaren', '4 500,00 kr'],
     [true, '2026-11-20', 'Förstudie', '1,5 h', 'Förstudie', '2 250,00 kr'],
   ]);
+  // Radernas belopp är ungefärliga: summan räknas per projekt, som på fakturan.
+  assert.deepEqual(await page.locator('.zb-invoice-new__table thead th').allTextContents(),
+    ['Med', 'Datum', 'Projekt', 'Timmar', 'Anteckningar', 'Belopp (ca)']);
+  await page.locator('.zb-invoice-new__entries').getByText('Summan räknas per projekt och kan skilja några öre från raderna.').waitFor();
   const totals = page.locator('.zb-invoice-new .zb-invoice__totals');
   assert.deepEqual(await cells(totals.locator('tr')), [
     ['Summa exkl. moms', '14 250,00 kr'], ['Moms 25 %', '3 562,50 kr'], ['Öresutjämning', '0,50 kr'], ['Att betala', '17 813,00 kr'],
@@ -511,6 +516,7 @@ test('utkast: lägg till och ta bort tid', async (t) => {
   await totalsShow(page, '17 813,00 kr');
   assert.deepEqual(changes(app).at(-1), { name: 'set_draft_entries', body: { p_invoice_id: 100, p_add: [3], p_remove: [] } });
   await add.getByText('Ingen annan ofakturerad tid i perioden.').waitFor();
+  assert.equal(await add.locator('button', { hasText: 'Lägg till tid' }).isVisible(), false);
 
   await page.getByRole('button', { name: 'Ta bort 2026-11-02' }).click();
   await totalsShow(page, '8 438,00 kr');
@@ -629,6 +635,55 @@ test('utfärda: frågar, anropar issue_invoice och sedan PDF', async (t) => {
   // Sidan visar den frysta fakturan.
   await page.locator('.zb-invoice__status', { hasText: 'Utfärdad' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Utfärda faktura' }).count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('utfärda: frågan visar de datum som ägaren skrivit', async (t) => {
+  const app = await openDraft(t);
+  const { page } = app;
+  const box = page.getByRole('region', { name: 'Utfärda' });
+  await box.getByLabel('Fakturadatum').fill('2026-11-30');
+  await box.getByLabel('Förfallodatum').fill('2027-01-15');
+  await box.getByRole('button', { name: 'Utfärda faktura' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Utfärda faktura med fakturadatum 2026-11-30 och förfallodatum 2027-01-15? Numret sätts och fakturan kan inte ändras efteråt.').waitFor();
+  await dialog.getByRole('button', { name: 'Avbryt' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(writes(app), []);
+  assert.deepEqual(app.errors, []);
+});
+
+test('utfärda: fakturadatum efter idag vägras innan något skickas', async (t) => {
+  const app = await openDraft(t);
+  const { page } = app;
+  const box = page.getByRole('region', { name: 'Utfärda' });
+  await box.getByLabel('Fakturadatum').fill('2026-12-04');
+  await box.getByRole('button', { name: 'Utfärda faktura' }).click();
+  await box.getByRole('alert').filter({ hasText: FUTURE_DATE }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(writes(app), []);
+  assert.equal(await box.getByLabel('Fakturadatum').inputValue(), '2026-12-04');
+  // Idag går bra.
+  await box.getByLabel('Fakturadatum').fill('2026-12-03');
+  await box.getByRole('button', { name: 'Utfärda faktura' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Utfärda' }).click();
+  await page.getByRole('heading', { name: 'Faktura 7', exact: true }).waitFor();
+  assert.deepEqual(app.errors, []);
+});
+
+test('utfärda: ändrat fakturadatum räknar om förfallodatumet bara om det inte har skrivits för hand', async (t) => {
+  const app = await openDraft(t);
+  const box = app.page.getByRole('region', { name: 'Utfärda' });
+  const invoiceDate = box.getByLabel('Fakturadatum');
+  const due = box.getByLabel('Förfallodatum');
+  assert.equal(await due.inputValue(), '2027-01-02');
+  await invoiceDate.fill('2026-12-01');
+  assert.equal(await due.inputValue(), '2026-12-31');
+  await due.fill('2027-02-15');
+  await invoiceDate.fill('2026-11-30');
+  assert.equal(await due.inputValue(), '2027-02-15');
+  await invoiceDate.fill('2026-12-02');
+  assert.equal(await due.inputValue(), '2027-02-15');
   assert.deepEqual(app.errors, []);
 });
 
@@ -762,7 +817,7 @@ test('kreditera betald faktura visar Att återbetala', async (t) => {
   assert.equal(await box.getByLabel('Kreditfakturans datum').inputValue(), '2026-12-03');
   await box.getByRole('button', { name: 'Kreditera' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('Kreditera faktura 7? En kreditfaktura på hela beloppet utfärdas och tiden blir ofakturerad igen.').waitFor();
+  await dialog.getByText('Kreditera faktura 7 med fakturadatum 2026-12-03? En kreditfaktura på hela beloppet utfärdas och tiden blir ofakturerad igen.').waitFor();
   await dialog.getByRole('button', { name: 'Kreditera' }).click();
 
   await page.getByRole('heading', { name: 'Kreditfaktura 8', exact: true }).waitFor();
@@ -799,16 +854,59 @@ test('kreditera betald faktura visar Att återbetala', async (t) => {
 test('fel från databasen visas ordagrant och datumet ligger kvar', async (t) => {
   const app = await open(t, {
     ...ISSUED, hash: '#/fakturor/100', ready: '.zb-invoice[data-state="ready"]',
-    hooks: { rpc: { credit_invoice: () => zb400('Fakturadatumet kan inte vara före 2026-12-05, som är datumet på den senaste fakturan.') } },
+    hooks: { rpc: { credit_invoice: () => zb400('Fakturadatumet kan inte vara före 2026-12-03, som är datumet på den senaste fakturan.') } },
   });
   const { page } = app;
   const box = page.getByRole('region', { name: 'Kreditera' });
-  await box.getByLabel('Kreditfakturans datum').fill('2026-12-04');
+  await box.getByLabel('Kreditfakturans datum').fill('2026-12-02');
   await box.getByRole('button', { name: 'Kreditera' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Kreditera' }).click();
-  await box.getByText('Fakturadatumet kan inte vara före 2026-12-05, som är datumet på den senaste fakturan.').waitFor();
-  assert.equal(await box.getByLabel('Kreditfakturans datum').inputValue(), '2026-12-04');
+  await box.getByText('Fakturadatumet kan inte vara före 2026-12-03, som är datumet på den senaste fakturan.').waitFor();
+  assert.equal(await box.getByLabel('Kreditfakturans datum').inputValue(), '2026-12-02');
   assert.equal(await box.getByRole('button', { name: 'Kreditera' }).isEnabled(), true);
+  assert.deepEqual(app.errors, []);
+});
+
+test('kreditera: datum efter idag vägras innan något skickas', async (t) => {
+  const app = await open(t, { ...ISSUED, hash: '#/fakturor/100', ready: '.zb-invoice[data-state="ready"]' });
+  const { page } = app;
+  const box = page.getByRole('region', { name: 'Kreditera' });
+  await box.getByLabel('Kreditfakturans datum').fill('2026-12-24');
+  await box.getByRole('button', { name: 'Kreditera' }).click();
+  await box.getByRole('alert').filter({ hasText: FUTURE_DATE }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(writes(app), []);
+  assert.equal(await box.getByLabel('Kreditfakturans datum').inputValue(), '2026-12-24');
+  assert.deepEqual(app.errors, []);
+});
+
+test('kreditera när fakturan redan är krediterad laddar om sidan', async (t) => {
+  const app = await open(t, {
+    ...ISSUED, hash: '#/fakturor/100', ready: '.zb-invoice[data-state="ready"]',
+    hooks: {
+      rpc: {
+        // Ett tidigare försök krediterade fakturan, men svaret kom aldrig fram.
+        credit_invoice: (req, db) => {
+          const orig = db.invoices[0];
+          if (!db.invoices.some((i) => i.credits_invoice_id === orig.id)) {
+            db.addInvoice({ customer_id: 1, credits_invoice_id: orig.id, include_specification: false,
+              customer_snapshot: orig.customer_snapshot, status: 'issued', number: db.settings.next_invoice_number++,
+              invoice_date: '2026-12-03' });
+          }
+          return zb400('Fakturan är redan krediterad.');
+        },
+      },
+    },
+  });
+  const { page } = app;
+  const box = page.getByRole('region', { name: 'Kreditera' });
+  await box.getByRole('button', { name: 'Kreditera' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Kreditera' }).click();
+  await page.getByRole('link', { name: 'kreditfaktura 8' }).waitFor();
+  await page.locator('.zb-invoice__status', { hasText: 'Krediterad' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Kreditera' }).count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
+  assert.equal(await page.evaluate(() => location.hash), '#/fakturor/100');
   assert.deepEqual(app.errors, []);
 });
 

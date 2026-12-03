@@ -18,6 +18,9 @@ p { margin: 0 0 1em; }
 
 a { color: var(--zb-green); }
 
+/* .zb-btn sätter display, så hidden måste få gälla uttryckligen. */
+.zb-btn[hidden] { display: none; }
+
 /* ---------- Ram: navigering och innehåll ---------- */
 
 .zb-app { min-height: 100vh; }
@@ -538,7 +541,9 @@ a { color: var(--zb-green); }
 }
 .zb-invoice-new__entries { display: grid; gap: 1rem; }
 .zb-invoice-new__message { margin: 0; color: var(--zb-text-muted); }
+.zb-invoice-new__note { margin: -0.5rem 0 0; color: var(--zb-text-muted); }
 .zb-invoice-new__message[hidden],
+.zb-invoice-new__note[hidden],
 .zb-invoice__table[hidden],
 .zb-invoice__totals[hidden] { display: none; }
 

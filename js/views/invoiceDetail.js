@@ -13,16 +13,20 @@ import { renderInvoicePdf, FONT_FILES } from '../pdf/render.js';
 import { documentInput, ensurePdf, unbilledEntries, readinessLinks, pdfFileName, PDF_BUCKET } from '../invoiceData.js';
 
 const NOT_FOUND = 'Fakturan finns inte.';
-const ISSUE_QUESTION = 'Utfärda faktura? Numret sätts och fakturan kan inte ändras efteråt.';
+const issueQuestion = (date, due) =>
+  `Utfärda faktura med fakturadatum ${date} och förfallodatum ${due}? Numret sätts och fakturan kan inte ändras efteråt.`;
 const ALREADY_ISSUED = 'Fakturan är redan utfärdad.';
+const ALREADY_CREDITED = 'Fakturan är redan krediterad.';
+// Samma mening som databasen (zb_check_invoice_date). Ett datum framåt i tiden skulle låsa nummerserien.
+const FUTURE_DATE = 'Fakturadatumet kan inte vara senare än idag.';
 const PDF_FAILED = 'Fakturan är utfärdad, men PDF:en kunde inte sparas.';
 const SAVE_DRAFT_FIRST = 'Spara ändringarna i utkastet först.';
 const DELETE_QUESTION = 'Ta bort utkastet? Tiden på det blir ofakturerad igen.';
 const DATE_ERROR = 'Skriv datumen som ÅÅÅÅ-MM-DD.';
 const PERIOD_ERROR = 'Perioden måste börja före den slutar.';
 const NOTHING_TICKED = 'Kryssa i tiden som ska läggas till.';
-const creditQuestion = (number) =>
-  `Kreditera faktura ${number}? En kreditfaktura på hela beloppet utfärdas och tiden blir ofakturerad igen.`;
+const creditQuestion = (number, date) =>
+  `Kreditera faktura ${number} med fakturadatum ${date}? En kreditfaktura på hela beloppet utfärdas och tiden blir ofakturerad igen.`;
 
 /** Meddelandet som ska visas när nästa faktura ritas, t.ex. när en ny kreditfaktura öppnas: { id, text }. */
 let pendingNotice = null;
@@ -311,9 +315,13 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     const invoiceDate = dateInput('invoice_date', today);
     const due = dateInput('due_date', dueDate(today, terms));
     const defaults = { invoiceDate: invoiceDate.value, due: due.value };
+    // Förfallodatumet följer fakturadatumet så länge det är det uträknade; ett handskrivet datum ligger kvar.
+    let computedDue = due.value;
     invoiceDate.addEventListener('input', () => {
       const iso = parseIsoDate(invoiceDate.value);
-      if (iso) due.value = dueDate(iso, terms);
+      if (!iso || due.value !== computedDue) return;
+      computedDue = dueDate(iso, terms);
+      due.value = computedDue;
     });
     const missingBox = h('div', { class: 'zb-invoice__missingbox' });
     const issue = h('button', { type: 'button', class: 'zb-btn zb-btn--primary' }, 'Utfärda faktura');
@@ -331,9 +339,10 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
       const date = parseIsoDate(invoiceDate.value);
       const dueIso = parseIsoDate(due.value);
       if (!date || !dueIso) return void showError(issueCard, DATE_ERROR);
+      if (date > today) return void showError(issueCard, FUTURE_DATE);
       issuing = true;
       try {
-        if (!(await confirmDialog(ISSUE_QUESTION, { confirmText: 'Utfärda' }))) return;
+        if (!(await confirmDialog(issueQuestion(date, dueIso), { confirmText: 'Utfärda' }))) return;
         let pdfNotice;
         try {
           pdfNotice = await busy(issue, async () => {
@@ -521,9 +530,10 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
 
     /**
      * Ett kort med text, ett datumfält (när label finns) och en knapp (när buttonText finns). Knappen frågar
-     * (question) och kör sedan action(datum) med knappen spärrad. action svarar med det som ska göras efteråt.
+     * (question(datum)) och kör sedan action(datum) med knappen spärrad. action svarar med det som ska göras
+     * efteråt. Med notAfterToday vägras ett datum efter idag innan något frågas eller skickas.
      */
-    function actionCard(title, { text, label, buttonText, busyText, action, question, primary = true }) {
+    function actionCard(title, { text, label, buttonText, busyText, action, question, notAfterToday = false, primary = true }) {
       const input = label ? dateInput('date', today) : null;
       if (input) inputs.push(input);
       const button = buttonText
@@ -539,9 +549,10 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
         clearError(box);
         const date = input ? parseIsoDate(input.value) : null;
         if (input && !date) return void showError(box, 'Skriv datumet som ÅÅÅÅ-MM-DD.');
+        if (notAfterToday && date > today) return void showError(box, FUTURE_DATE);
         asking = true;
         try {
-          if (question && !(await confirmDialog(question, { confirmText: buttonText }))) return;
+          if (question && !(await confirmDialog(question(date), { confirmText: buttonText }))) return;
           let done;
           try {
             done = await busy(button, () => action(date), busyText);
@@ -573,9 +584,17 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
         cards.push(actionCard('Kreditera', {
           text: 'En kreditfaktura på hela beloppet utfärdas och tiden blir ofakturerad igen.',
           label: 'Kreditfakturans datum', buttonText: 'Kreditera', busyText: 'Krediterar…', primary: false,
-          question: creditQuestion(inv.number),
+          question: (date) => creditQuestion(inv.number, date),
+          notAfterToday: true,
           action: async (date) => {
-            const creditId = await api.rpc('credit_invoice', { p_invoice_id: id, p_invoice_date: date });
+            let creditId;
+            try {
+              creditId = await api.rpc('credit_invoice', { p_invoice_id: id, p_invoice_date: date });
+            } catch (err) {
+              // En annan flik eller ett tidigare försök hann först: visa fakturan som den är nu.
+              if (err instanceof ApiError && err.message === ALREADY_CREDITED) return () => refresh();
+              throw err;
+            }
             try {
               await ensurePdf(api, { id: creditId }, renderPdf);
             } catch (err) {
