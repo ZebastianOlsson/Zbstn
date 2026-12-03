@@ -9,7 +9,6 @@ const MAX_ORE = 10_000_000_000; // 100 000 000 kr
 const HOURS_PATTERN = /^([0-9]+(?:[.,][0-9]+)?)\s*[hH]?$/;
 const KRONOR_PATTERN = /^[0-9]+(?:[.,][0-9]{1,2})?$/;
 const ISO_PATTERN = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
-const HOURS_DECIMALS = 9; // fler decimaler kan inte ändra avrundningen till minuter
 
 // ---- Timmar ----
 
@@ -21,14 +20,14 @@ export function checkHours(text) {
   if (!match) return none('nan');
   if (trimmed.length > MAX_INPUT_LENGTH) return none('range');
 
-  const [whole, fraction = ''] = match[1].replace(',', '.').split('.');
-  if (whole.length > 4) return none('range');
-  const wholeHours = Number(whole);
-  if (wholeHours > 24) return none('range');
+  const [rawWhole, fraction = ''] = match[1].replace(',', '.').split('.');
+  const whole = rawWhole.replace(/^0+(?=[0-9])/, '');
+  if (whole.length > 4 || Number(whole) > 24) return none('range');
 
-  const digits = fraction.slice(0, HOURS_DECIMALS).padEnd(HOURS_DECIMALS, '0');
-  const scale = 10 ** HOURS_DECIMALS;
-  const minutes = divRound((wholeHours * scale + Number(digits)) * 60, scale);
+  // Exakt med BigInt: minuter = timmar * 60, avrundat bort från noll vid halva.
+  const scale = 10n ** BigInt(fraction.length);
+  const scaled = BigInt(whole + fraction) * 60n;
+  const minutes = Number((2n * scaled + scale) / (2n * scale));
   if (minutes < 1 || minutes > MAX_MINUTES) return none('range');
   return { status: 'ok', minutes };
 }
@@ -69,6 +68,7 @@ export function parseKronor(text) {
 }
 
 export function formatKronor(ore) {
+  if (!Number.isSafeInteger(ore)) throw new RangeError('formatKronor kräver ett säkert heltal');
   const abs = Math.abs(ore);
   const kronor = String(Math.floor(abs / 100)).replace(/\B(?=([0-9]{3})+$)/g, ' ');
   const sign = ore < 0 ? '-' : '';

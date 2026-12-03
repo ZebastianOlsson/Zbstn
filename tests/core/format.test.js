@@ -29,10 +29,15 @@ test('checkHours klassar indata', () => {
   for (const [input, status] of cases) assert.equal(checkHours(input).status, status, String(input));
   assert.deepEqual(checkHours('7,5'), { status: 'ok', minutes: 450 });
   assert.deepEqual(checkHours('25'), { status: 'range', minutes: 0 });
-  assert.equal(checkHours('0,0083333333333333333333').status, 'range'); // under en halv minut
+  assert.equal(checkHours('0,0083333333333333333333').status, 'range'); // över 20 tecken
   assert.equal(checkHours('0,00833').status, 'range'); // 0,4998 minuter avrundas till 0
   assert.equal(checkHours('0,00834').status, 'ok');    // 0,5004 minuter avrundas till 1
-  assert.equal(checkHours('0,0083333333333333333').status, 'range');
+  assert.equal(checkHours('0,008333333333333').status, 'range');  // 0,49999999999998 min
+  assert.deepEqual(checkHours('0,0083333334'), { status: 'ok', minutes: 1 }); // 0,500000004 min
+  assert.equal(parseHours('7,0083333334'), 421);                   // 420,500000004 min
+  assert.equal(parseHours('7,008333333'), 420);
+  assert.equal(parseHours('00007'), 420); assert.equal(parseHours('00000,5'), 30);
+  assert.equal(parseHours('0000000000000000024'), 1440);
 });
 
 test('hoursError ger svenska meningar', () => {
@@ -52,6 +57,11 @@ test('formatKronor', () => {
   const cases = [[100000, `1${NBSP}000,00 kr`], [4_250_000, `42${NBSP}500,00 kr`], [5, '0,05 kr'],
     [-12345, '-123,45 kr'], [123456789, `1${NBSP}234${NBSP}567,89 kr`], [-937_500, `-9${NBSP}375,00 kr`], [0, '0,00 kr']];
   for (const [ore, expected] of cases) assert.equal(formatKronor(ore), expected);
+});
+
+test('formatKronor kräver säkra heltal', () => {
+  assert.throws(() => formatKronor(1.5), RangeError);
+  assert.throws(() => formatKronor(NaN), RangeError);
 });
 
 test('parseKronor godtar', () => {
