@@ -1,23 +1,12 @@
 // Kunder och projekt: lista, ny kund, redigering direkt på raden och projekt per kund.
 import { h, busy, showError, clearError, errorText } from '../ui.js';
-import { parseKronor, formatKronor } from '../core/format.js';
+import { formatKronor } from '../core/format.js';
+import { priceField, parsePrice } from './price.js';
 
 const PRICE_ERROR = 'Skriv timpriset i kronor, t.ex. 1 000.';
 const TERMS_ERROR = 'Betalvillkoret måste vara ett heltal.';
 
 let nextId = 0;
-
-/** Kronor för ett inmatningsfält: "1 250" för hela kronor, annars "1 250,50". */
-function priceField(ore) {
-  if (ore == null) return '';
-  return formatKronor(ore).replace(/\u00a0/g, ' ').replace(/,00 kr$/, '').replace(/ kr$/, '');
-}
-
-/** Pris i öre eller null. Noll och mindre räknas som ogiltigt eftersom databasen kräver mer än 0. */
-function parsePrice(text) {
-  const ore = parseKronor(text);
-  return ore != null && ore > 0 ? ore : null;
-}
 
 function parseTerms(text) {
   const s = text.trim();

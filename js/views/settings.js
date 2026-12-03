@@ -2,7 +2,7 @@
 // Efter en lyckad säkerhetskopia skickar vyn händelsen BACKUP_DONE_EVENT på window (detail: { lastBackupAt }),
 // så att appens påminnelse försvinner utan omladdning.
 import { h, busy, showError, clearError, errorText } from '../ui.js';
-import { parseKronor, formatKronor } from '../core/format.js';
+import { priceField, parsePrice } from './price.js';
 import { BACKUP_TABLES, buildBackup, backupFileName, localDateOf } from '../core/backup.js';
 
 export const BACKUP_DONE_EVENT = 'zb:backup-done';
@@ -11,12 +11,6 @@ const PRICE_ERROR = 'Skriv timpriset i kronor, t.ex. 1 000.';
 // Stabil sortering för sidhämtningen; company_settings saknar id.
 const ORDER = { company_settings: 'owner_id' };
 const NO_BACKUP = 'Ingen kopia ännu.';
-
-/** Kronor för ett inmatningsfält: "1 250" för hela kronor, annars "1 250,50". */
-function priceField(ore) {
-  if (ore == null) return '';
-  return formatKronor(ore).replace(/ /g, ' ').replace(/,00 kr$/, '').replace(/ kr$/, '');
-}
 
 const backupText = (lastBackupAt) => (lastBackupAt ? `Senaste kopian: ${localDateOf(lastBackupAt)}` : NO_BACKUP);
 
@@ -37,8 +31,8 @@ function rateCard(api, setLeaveGuard, savedRate) {
     event.preventDefault();
     clearError(form);
     status.textContent = '';
-    const ore = parseKronor(input.value);
-    if (ore == null || ore <= 0) return void showError(form, PRICE_ERROR);
+    const ore = parsePrice(input.value);
+    if (ore == null) return void showError(form, PRICE_ERROR);
     let rows;
     try {
       rows = await busy(button, () => api.upsert('company_settings', { default_hourly_rate_ore: ore }));

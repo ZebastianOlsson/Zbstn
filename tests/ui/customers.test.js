@@ -113,6 +113,7 @@ test('projekt utan eget pris visar Kundens pris', async (t) => {
   });
   const card = app.page.getByRole('region', { name: 'Kund AB' });
   const rows = card.locator('form.zb-customers__project').filter({ has: app.page.getByLabel('Projekt', { exact: true }) });
+  await rows.nth(1).waitFor(); // sidan ritas före datat: vänta tills båda projekten visas
   assert.equal(await rows.count(), 2);
   assert.equal(await rows.nth(0).locator('.zb-customers__price').innerText(), 'Kundens pris');
   assert.equal((await rows.nth(1).locator('.zb-customers__price').innerText()).replace(/\u00a0/g, ' '), '1 500,00 kr');
