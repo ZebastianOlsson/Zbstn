@@ -31,7 +31,11 @@ Låt bokföraren granska fakturans innehåll (uppgifter, momstext, betalningsvil
 
 ## Säkerhetskopia
 
-All data finns bara i Supabase. Säkerhetskopian laddas ned under Inställningar, och appen påminner när det var länge sedan.
+All data finns bara i Supabase. Under Inställningar finns knappen "Ladda ned säkerhetskopia", och appen påminner när det var länge sedan.
+
+- Kopian är en enda JSON-fil med namnet `zbstn-sakerhetskopia-ÅÅÅÅ-MM-DD.json`. Den innehåller företagsuppgifterna, kunderna, projekten, tiden, importerna och fakturorna med deras rader och specifikation.
+- Fakturornas PDF-filer ingår inte. Ladda ned PDF:en för varje utfärdad faktura och kreditfaktura under Fakturor med "Ladda ned PDF" och spara den tillsammans med bokföringen, eftersom lagen kräver att fakturorna sparas.
+- Appen har ingen återläsning. Filen är en kopia att spara på ett säkert ställe.
 
 ## Tester
 
