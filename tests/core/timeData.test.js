@@ -1,9 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIME_SELECT, toTimeRow, projectOptions, monthParam } from '../../js/timeData.js';
+import { TIME_SELECT, toTimeRow, projectOptions, monthParam, isLockedRow } from '../../js/timeData.js';
 
-test('TIME_SELECT hämtar projekt och kund men inte invoice_id än', () => {
-  assert.equal(TIME_SELECT, 'select=id,date,minutes,notes,project_id,projects(name,customer_id,customers(name))');
+test('TIME_SELECT hämtar projekt, kund och faktura', () => {
+  assert.equal(TIME_SELECT,
+    'select=id,date,minutes,notes,project_id,projects(name,customer_id,customers(name)),invoice_id,invoices(number,status)');
+});
+
+test('isLockedRow: tid på en utfärdad eller betald faktura är låst, på ett utkast inte', () => {
+  const row = (invoiceId, invoiceStatus) => ({ id: 1, invoiceId, invoiceStatus });
+  assert.equal(isLockedRow(row(null, null)), false);
+  assert.equal(isLockedRow(row(3, 'draft')), false);
+  assert.equal(isLockedRow(row(3, 'issued')), true);
+  assert.equal(isLockedRow(row(3, 'paid')), true);
+  // Saknas fakturans status räknas raden som låst: databasen avgör, och den vägrar hellre.
+  assert.equal(isLockedRow(row(3, null)), true);
 });
 
 test('toTimeRow plattar ut projekt och kund', () => {

@@ -18,6 +18,9 @@ const LEAVE_OPTIONS = { confirmText: 'Lämna', cancelText: 'Stanna' };
 export const routes = {
   '/tid': () => import('./views/time.js'),
   '/tid/import': () => import('./views/import.js'),
+  '/fakturor': () => import('./views/invoices.js'),
+  '/fakturor/ny': () => import('./views/invoiceNew.js'),
+  '/fakturor/:id': () => import('./views/invoiceDetail.js'),
   '/kunder': () => import('./views/customers.js'),
   '/installningar': () => import('./views/settings.js'),
 };
@@ -25,6 +28,7 @@ export const routes = {
 const NAV = [
   { hash: '#/tid', label: 'Tid' },
   { hash: '#/tid/import', label: 'Import' },
+  { hash: '#/fakturor', label: 'Fakturor' },
   { hash: '#/kunder', label: 'Kunder' },
   { hash: '#/installningar', label: 'Inställningar' },
 ];

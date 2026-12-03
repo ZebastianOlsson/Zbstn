@@ -1,8 +1,13 @@
 // Säkerhetskopia: vilka tabeller som ingår, filens innehåll och namn, och när en ny kopia bör tas.
 import { todayIso, parseIsoDate, addDays } from './format.js';
 
-/** Task 12 lägger till fakturatabellerna. */
-export const BACKUP_TABLES = ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries'];
+/**
+ * Tabellerna i kopian. Fakturatabellerna kan appen bara läsa (alla ändringar görs av databasens funktioner), så
+ * de finns med för att kopian ska vara hel. Någon återläsning finns inte; byggs den ska fakturorna läsas tillbaka
+ * med databasens rättigheter, inte via appen.
+ */
+export const BACKUP_TABLES = ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries',
+  'invoices', 'invoice_lines', 'invoice_specification'];
 
 const DUE_AFTER_DAYS = 30;
 

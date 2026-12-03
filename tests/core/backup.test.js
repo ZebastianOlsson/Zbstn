@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { BACKUP_TABLES, buildBackup, backupFileName, backupDue, localDateOf } from '../../js/core/backup.js';
 
 test('BACKUP_TABLES', () => {
-  assert.deepEqual(BACKUP_TABLES, ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries']);
+  assert.deepEqual(BACKUP_TABLES, ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries',
+    'invoices', 'invoice_lines', 'invoice_specification']);
 });
 
 test('buildBackup', () => {

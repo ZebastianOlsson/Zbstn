@@ -1,10 +1,7 @@
 // Tidposter från databasen: urval, mappning till TimeRow och projektval.
 
-/**
- * Kolumnerna för en tidpost med projekt och kund.
- * invoice_id finns först efter supabase/02_fakturering.sql och läggs till här då, liksom invoices(number,status).
- */
-export const TIME_SELECT = 'select=id,date,minutes,notes,project_id,projects(name,customer_id,customers(name))';
+/** Kolumnerna för en tidpost med projekt, kund och faktura (supabase/02_fakturering.sql). */
+export const TIME_SELECT = 'select=id,date,minutes,notes,project_id,projects(name,customer_id,customers(name)),invoice_id,invoices(number,status)';
 
 /**
  * Plattar ut en rad från PostgREST (med inbäddat projekt och kund). Den enda mappningen till TimeRow.
@@ -24,6 +21,16 @@ export function toTimeRow(r) {
     invoiceStatus: r.invoices?.status ?? null,
     invoiceNumber: r.invoices?.number ?? null,
   };
+}
+
+/**
+ * Tid på en utfärdad eller betald faktura är låst: databasen (time_entries_block_invoiced) vägrar att ändra eller
+ * ta bort den. Tid på ett utkast får ändras, eftersom databasen räknar om utkastet. Krediteras fakturan frigörs
+ * tiden (invoice_id blir null). Saknas fakturans status räknas raden som låst, så att sidan aldrig erbjuder
+ * något som databasen vägrar.
+ */
+export function isLockedRow(row) {
+  return row.invoiceId != null && row.invoiceStatus !== 'draft';
 }
 
 export const projectLabel = (customerName, projectName) => `${customerName} – ${projectName}`;

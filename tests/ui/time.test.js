@@ -9,18 +9,19 @@ const EXEMPEL = { id: 2, name: 'Exempelbolaget AB', is_active: true };
 const LOPANDE = { id: 10, customer_id: 1, name: 'Löpande', is_active: true };
 const EX_LOPANDE = { id: 20, customer_id: 2, name: 'Löpande', is_active: true };
 
-const entry = (id, date, minutes, notes = '', project_id = 10) => ({ id, date, minutes, notes, project_id });
+const entry = (id, date, minutes, notes = '', project_id = 10, invoice_id = null) => ({ id, date, minutes, notes, project_id, invoice_id });
+const INVOICES = { 3: { number: 7, status: 'issued' }, 4: { number: null, status: 'draft' }, 5: { number: 6, status: 'paid' } };
 
 /**
  * En låtsad databas för tidposter: GET filtrerar på datum, projekt och id, POST/PATCH/DELETE ändrar raderna.
  * hooks.post/patch/del(req) kan returnera ett eget svar (eller kasta för nätfel) i stället för standardsvaret.
  */
 function fakeDb({ entries = [], customers = [KUND, EXEMPEL], projects = [LOPANDE, EX_LOPANDE], hooks = {} } = {}) {
-  const db = { entries: entries.map((e) => ({ ...e })), nextId: 100 };
+  const db = { entries: entries.map((e) => ({ invoice_id: null, ...e })), nextId: 100 };
   const toApi = (e) => {
     const p = projects.find((x) => x.id === e.project_id);
     const c = customers.find((x) => x.id === p.customer_id);
-    return { ...e, projects: { name: p.name, customer_id: p.customer_id, customers: { name: c.name } } };
+    return { ...e, projects: { name: p.name, customer_id: p.customer_id, customers: { name: c.name } }, invoices: INVOICES[e.invoice_id] ?? null };
   };
   const matching = (path) => {
     let rows = db.entries;
@@ -43,7 +44,7 @@ function fakeDb({ entries = [], customers = [KUND, EXEMPEL], projects = [LOPANDE
       method: 'POST', path: /^\/rest\/v1\/time_entries/, reply: async (req) => {
         const custom = await hooks.post?.(req);
         if (custom) return custom;
-        const row = { id: db.nextId++, ...req.body };
+        const row = { id: db.nextId++, invoice_id: null, ...req.body };
         db.entries.push(row);
         return { status: 201, json: [toApi(row)] };
       },
@@ -665,4 +666,86 @@ test('lägg ihop som inte träffar någon post behåller texten', async (t) => {
   assert.equal(writes(app).length, 1);
   assert.equal(await quick.getByLabel('Timmar').inputValue(), '1');
   assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'b');
+});
+
+// ---- Fakturerad tid ----
+
+test('tid: låst rad länkar till fakturan och kan inte redigeras', async (t) => {
+  const app = await open(t, {
+    entries: [
+      entry(5, '2026-12-02', 450, '- utfärdad', 10, 3),
+      entry(6, '2026-12-01', 60, '- utkast', 10, 4),
+      entry(7, '2026-12-04', 120, '- betald', 10, 5),
+      entry(8, '2026-12-03', 30, '- ej fakturerad'),
+    ],
+  });
+  const { page } = app;
+  const locked = page.locator('.zb-time__entry', { hasText: 'utfärdad' });
+  assert.equal(await locked.getByRole('link', { name: 'Faktura 7' }).getAttribute('href'), '#/fakturor/3');
+  assert.equal(await page.locator('.zb-time__entry', { hasText: 'betald' }).getByRole('link', { name: 'Faktura 6' }).getAttribute('href'), '#/fakturor/5');
+  // Den låsta raden är ingen knapp: klick öppnar ingen redigering.
+  assert.equal(await locked.getByRole('button').count(), 0);
+  await locked.locator('.zb-time__row').click();
+  assert.equal(await page.getByRole('form', { name: 'Redigera tid' }).count(), 0);
+
+  // Utkastets rad länkar till utkastet och kan redigeras.
+  const draftRow = page.locator('.zb-time__entry', { hasText: 'utkast' });
+  assert.equal(await draftRow.getByRole('link', { name: 'Utkast' }).getAttribute('href'), '#/fakturor/4');
+  await page.locator('.zb-time__entry', { hasText: 'ej fakturerad' }).getByText('Ej fakturerad', { exact: true }).waitFor();
+  await draftRow.getByRole('button').click();
+  await page.getByRole('form', { name: 'Redigera tid' }).getByLabel('Timmar').waitFor();
+  await page.getByRole('form', { name: 'Redigera tid' }).getByRole('button', { name: 'Avbryt' }).click();
+
+  await locked.getByRole('link', { name: 'Faktura 7' }).click();
+  await page.waitForFunction(() => location.hash === '#/fakturor/3');
+  assert.deepEqual(writes(app), []);
+  assert.deepEqual(app.errors, []);
+});
+
+test('samma dag som fakturerad tid: bara Spara separat', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a', 10, 3)] });
+  const { page, quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByText('Det finns redan 7,5 h för Kund AB – Löpande 2026-12-03. Den är fakturerad och kan inte ändras.').waitFor();
+  assert.equal(await quick.getByRole('button', { name: 'Lägg ihop' }).count(), 0);
+  await quick.getByRole('button', { name: 'Spara separat' }).click();
+  await rowFor(page, '1 h').waitFor();
+  const [post, ...rest] = writes(app);
+  assert.deepEqual(rest, []);
+  assert.equal(post.method, 'POST');
+  assert.deepEqual(app.errors, []);
+});
+
+test('lägg ihop hoppar över fakturerad tid och lägger ihop med den ofakturerade posten', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 60, '- a'), entry(6, '2026-12-03', 30, '- c', 10, 4), entry(7, '2026-12-03', 450, '- b', 10, 3)] });
+  const { page, quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByText('Det finns redan 9 h för Kund AB – Löpande 2026-12-03.', { exact: true }).waitFor();
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await rowFor(page, '1,5 h').waitFor();
+  const [patch, ...rest] = writes(app);
+  assert.deepEqual(rest, []);
+  // Den fakturerade posten har högst id; utkastets post (id 6) är den med högst id som får ändras.
+  assert.match(patch.path, /^\/rest\/v1\/time_entries\?id=eq\.6$/);
+  assert.deepEqual(patch.body, { minutes: 90, notes: '- c' });
+  assert.deepEqual(app.errors, []);
+});
+
+test('lägg ihop när posten hunnit faktureras sparar inget och behåller texten', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 60, '- a')] });
+  const { quick, db } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('2');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('button', { name: 'Lägg ihop' }).waitFor();
+  db.entries[0].invoice_id = 3;
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await quick.getByText('Posten har hunnit faktureras och kan inte ändras. Spara igen.').waitFor();
+  assert.deepEqual(writes(app), []);
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '2');
+  assert.deepEqual(app.errors, []);
 });

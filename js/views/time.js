@@ -4,7 +4,8 @@ import { checkHours, hoursError, formatHours, parseIsoDate, monthName, weekdaySh
 import { summarize, fetchRange, groupMonth, summaryText } from '../core/timeReport.js';
 import { weekLabel } from '../core/weeks.js';
 import { normalizeNotes, notesSummary, mergeNotes } from '../core/notes.js';
-import { TIME_SELECT, toTimeRow, projectOptions, projectLabel, monthParam } from '../timeData.js';
+import { TIME_SELECT, toTimeRow, projectOptions, projectLabel, monthParam, isLockedRow } from '../timeData.js';
+import { billingLabel } from '../core/invoice.js';
 
 const LAST_PROJECT_KEY = 'zb.lastProject';
 const DATE_ERROR = 'Skriv datumet som ÅÅÅÅ-MM-DD.';
@@ -13,6 +14,9 @@ const DISCARD_QUESTION = 'Raden du redigerar har ändringar som inte är sparade
 const DISCARD_OPTIONS = { confirmText: 'Släng ändringarna', cancelText: 'Fortsätt redigera' };
 const EDITING_ERROR = 'Spara eller avbryt redigeringen av raden först.';
 const GONE_ERROR = 'Posten finns inte längre. Spara igen.';
+const LOCKED_ERROR = 'Posten har hunnit faktureras och kan inte ändras. Spara igen.';
+const LOCKED_NOTE = 'Den är fakturerad och kan inte ändras.';
+const LOCKED_TITLE = 'Fakturerad tid kan inte ändras.';
 
 /**
  * Det som skrivits i snabbinmatningen. Ligger kvar i modulen när sidan ritas om, t.ex. vid byte av månad
@@ -173,7 +177,10 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
       const total = existing.reduce((sum, r) => sum + r.minutes, 0);
       const shown = highestId(existing);
       const label = projectLabel(shown.customerName, shown.projectName);
-      /** write svarar 'saved', 'editing' (raden har osparade ändringar) eller 'gone' (posten finns inte längre). */
+      /**
+       * write svarar 'saved', 'editing' (raden har osparade ändringar), 'gone' (posten finns inte längre) eller
+       * 'locked' (posten har fakturerats).
+       */
       const choose = (button, write) => async () => {
         if (isBusy()) return;
         clearError(form);
@@ -184,9 +191,9 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
           return void showError(form, errorText(err));
         }
         if (outcome === 'editing') return void showError(form, EDITING_ERROR);
-        if (outcome === 'gone') {
+        if (outcome === 'gone' || outcome === 'locked') {
           hideQuestion();
-          return void showError(form, GONE_ERROR);
+          return void showError(form, outcome === 'gone' ? GONE_ERROR : LOCKED_ERROR);
         }
         saved(entry);
       };
@@ -197,22 +204,27 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
         await api.insert('time_entries', entry);
         return 'saved';
       }));
+      // Fakturerad tid kan inte ändras, så den läggs aldrig ihop med; finns bara sådan kan posten bara sparas separat.
+      const mergeable = existing.some((r) => !isLockedRow(r));
+      const text = `Det finns redan ${formatHours(total)} för ${label} ${entry.date}.`;
       question.replaceChildren(
-        h('p', { class: 'zb-small' }, `Det finns redan ${formatHours(total)} för ${label} ${entry.date}.`),
-        h('div', { class: 'zb-form__actions' }, merge, separate));
+        h('p', { class: 'zb-small' }, mergeable ? text : `${text} ${LOCKED_NOTE}`),
+        h('div', { class: 'zb-form__actions' }, mergeable && merge, separate));
       question.hidden = false;
     }
 
     /**
-     * Lägger ihop med posten som har högst id för samma dag och projekt. Posten hämtas på nytt vid klicket, så
-     * att summan bygger på dess värden just nu (den kan ha redigerats eller tagits bort medan frågan visades).
-     * En rad med osparade ändringar i redigeringen läggs inte ihop, eftersom ändringarna annars skulle skriva
-     * över summan. En öppen redigering utan ändringar stängs.
+     * Lägger ihop med posten som har högst id för samma dag och projekt, bland dem som inte är fakturerade. Posten
+     * hämtas på nytt vid klicket, så att summan bygger på dess värden just nu (den kan ha redigerats, tagits bort
+     * eller fakturerats medan frågan visades). En rad med osparade ändringar i redigeringen läggs inte ihop,
+     * eftersom ändringarna annars skulle skriva över summan. En öppen redigering utan ändringar stängs.
      */
     async function mergeInto(entry) {
       const current = await sameDayInDatabase(entry.date, entry.project_id);
       if (current.length === 0) return 'gone';
-      const target = highestId(current);
+      const open = current.filter((r) => !isLockedRow(r));
+      if (open.length === 0) return 'locked';
+      const target = highestId(open);
       if (state.editor?.id === target.id) {
         if (state.editor.dirty()) return 'editing';
         state.editor = null;
@@ -342,18 +354,35 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
   }
 
   function drawRow(row) {
+    const locked = isLockedRow(row);
     const editor = state.editor;
     if (editor?.id === row.id) {
-      // En redigering utan ändringar följer med nya värden; med ändringar ligger den kvar orörd.
-      if (!editor.dirty()) state.editor = buildEditor(row);
-      return state.editor.form;
+      // En redigering utan ändringar följer med nya värden; med ändringar ligger den kvar orörd (sparas den
+      // efter att tiden fakturerats visar databasen varför det inte går). En rad som blivit låst stängs.
+      if (!editor.dirty()) state.editor = locked ? null : buildEditor(row);
+      if (state.editor) return state.editor.form;
     }
-    return h('button', { type: 'button', class: 'zb-time__row', 'data-id': row.id, onclick: () => openEditor(row) },
+    const cells = [
       h('span', { class: 'zb-time__date' }, row.date),
       h('span', { class: 'zb-time__weekday' }, weekdayShort(row.date)),
       h('span', { class: 'zb-time__customer' }, row.customerName),
       h('span', { class: 'zb-time__hours' }, formatHours(row.minutes)),
-      h('span', { class: 'zb-time__notes' }, notesSummary(row.notes, 80)));
+      h('span', { class: 'zb-time__notes' }, notesSummary(row.notes, 80)),
+    ];
+    // Fakturerad tid kan inte redigeras eller tas bort, så den låsta raden är ingen knapp.
+    const main = locked
+      ? h('div', { class: 'zb-time__row zb-time__row--locked', 'data-id': row.id, title: LOCKED_TITLE }, cells)
+      : h('button', { type: 'button', class: 'zb-time__row', 'data-id': row.id, onclick: () => openEditor(row) }, cells);
+    return h('div', { class: 'zb-time__entry' }, main, billing(row));
+  }
+
+  /** Faktureringsstatus: Ej fakturerad, länken Utkast eller länken Faktura N. */
+  function billing(row) {
+    if (row.invoiceId == null) return h('span', { class: 'zb-time__billing' }, billingLabel(null));
+    const draft = row.invoiceStatus === 'draft';
+    const text = draft ? billingLabel('draft') : `Faktura ${row.invoiceNumber ?? ''}`.trim();
+    return h('span', { class: 'zb-time__billing' },
+      h('a', { href: `#/fakturor/${row.invoiceId}`, title: billingLabel(draft ? 'draft' : 'issued') }, text));
   }
 
   // ---- Redigering på raden ----
@@ -366,7 +395,7 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
   }
 
   async function openEditor(row) {
-    if (state.editor?.id === row.id) return;
+    if (state.editor?.id === row.id || isLockedRow(row)) return;
     if (!(await mayDiscardEditor())) return;
     state.editor = buildEditor(row);
     drawList();

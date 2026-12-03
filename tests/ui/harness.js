@@ -60,7 +60,8 @@ function parseBody(request) {
 /**
  * Öppnar appen.
  * routes: [{ method, path: RegExp, reply(req) → { status = 200, json } }]. path matchas mot sökväg + frågesträng,
- *   till exempel '/rest/v1/customers?select=*'. req = { method, url, path, headers, body }.
+ *   till exempel '/rest/v1/customers?select=*'. req = { method, url, path, headers, body, bytes }, där bytes är
+ *   kroppen som Buffer (t.ex. en uppladdad PDF) eller null.
  *   Om reply kastar avbryts anropet som ett nätfel. Obesvarade anrop får [].
  * now: tidpunkt (Date, ms eller ISO-sträng) som webbläsarens klocka låses till. Tidszonen är Europe/Stockholm.
  * Returnerar { page, requests, errors, close }.
@@ -99,7 +100,7 @@ export async function openApp({ routes = [], session = true, hash = '#/tid', now
 
     const req = {
       method: request.method(), url: url.href, path: url.pathname + url.search,
-      headers: request.headers(), body: parseBody(request),
+      headers: request.headers(), body: parseBody(request), bytes: request.postDataBuffer(),
     };
     requests.push(req);
     const match = routes.find((r) => (r.method ?? 'GET').toUpperCase() === req.method && r.path.test(req.path));
