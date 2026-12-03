@@ -565,3 +565,104 @@ test('text i snabbinmatningen: Logga ut frågar först', async (t) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Lämna' }).click();
   await page.getByRole('button', { name: 'Logga in' }).waitFor();
 });
+
+/** Öppnar #/tid, går till november med ◂ och skriver i redigeringen av en novemberrad. */
+async function dirtyEditorInNovember(t) {
+  const app = await open(t, { entries: [entry(5, '2026-11-20', 450)] });
+  const { page } = app;
+  await page.getByRole('button', { name: 'Föregående månad' }).click();
+  await rowFor(page, '2026-11-20').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('9');
+  return { ...app, editor };
+}
+
+test('bakåt i webbläsaren med osparad redigering frågar, och Stanna behåller texten', async (t) => {
+  const { page, editor } = await dirtyEditorInNovember(t);
+  await page.goBack();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+  await dialog.getByRole('button', { name: 'Stanna' }).click();
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-11' && !document.querySelector('dialog'));
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  assert.equal(await page.getByRole('heading', { name: 'November 2026' }).count(), 1);
+});
+
+test('bakåt i webbläsaren med osparad redigering: Lämna byter månad', async (t) => {
+  const { page, editor } = await dirtyEditorInNovember(t);
+  await page.goBack();
+  await page.getByRole('dialog').getByRole('button', { name: 'Lämna' }).click();
+  await page.getByRole('heading', { name: 'December 2026' }).waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/tid');
+  assert.equal(await editor.count(), 0);
+});
+
+test('bakåt med bara text i snabbinmatningen frågar inte och texten ligger kvar', async (t) => {
+  const app = await open(t);
+  const { page, quick } = app;
+  await page.getByRole('button', { name: 'Föregående månad' }).click();
+  await page.getByRole('heading', { name: 'November 2026' }).waitFor();
+  await page.getByRole('form', { name: 'Ny tid' }).getByLabel('Timmar').fill('5');
+  await page.goBack();
+  await page.getByRole('heading', { name: 'December 2026' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '5');
+});
+
+/** Visar frågan "Det finns redan" för post 5 (2026-12-03, 7,5 h, '- a') med 1 h och 'b' i snabbinmatningen. */
+async function duplicateShown(t, options = {}) {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a')], ...options });
+  const { quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByLabel('Anteckningar').fill('b');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByText('Det finns redan 7,5 h').waitFor();
+  return app;
+}
+
+test('lägg ihop efter att posten tagits bort sparar inget och behåller texten', async (t) => {
+  const app = await duplicateShown(t);
+  const { page, quick } = app;
+  await rowFor(page, '2026-12-03').click();
+  await page.getByRole('form', { name: 'Redigera tid' }).getByRole('button', { name: 'Ta bort' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ta bort' }).click();
+  await page.getByText('Ingen tid i december 2026.').waitFor();
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Posten finns inte längre. Spara igen.' }).waitFor();
+  assert.deepEqual(writes(app).map((r) => r.method), ['DELETE']);
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '1');
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'b');
+  assert.equal(await quick.getByText('Det finns redan').count(), 0);
+  // Ett nytt försök sparar som en ny post.
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await rowFor(page, '2026-12-03').waitFor();
+  assert.deepEqual(writes(app).at(-1).body, { date: '2026-12-03', project_id: 10, minutes: 60, notes: '- b' });
+});
+
+test('lägg ihop efter att posten redigerats använder dess nya värden', async (t) => {
+  const app = await duplicateShown(t);
+  const { page, quick } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('8');
+  await editor.getByLabel('Anteckningar').fill('- ändrad');
+  await editor.getByRole('button', { name: 'Spara' }).click();
+  await rowFor(page, '8 h').waitFor();
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await rowFor(page, '9 h').waitFor();
+  const patches = writes(app).filter((r) => r.method === 'PATCH');
+  assert.equal(patches.length, 2);
+  assert.match(patches[1].path, /id=eq\.5$/);
+  assert.deepEqual(patches[1].body, { minutes: 540, notes: '- ändrad\n- b' });
+});
+
+test('lägg ihop som inte träffar någon post behåller texten', async (t) => {
+  const app = await duplicateShown(t, { hooks: { patch: () => ({ json: [] }) } });
+  const { quick } = app;
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Posten finns inte längre. Spara igen.' }).waitFor();
+  assert.equal(writes(app).length, 1);
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '1');
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'b');
+});

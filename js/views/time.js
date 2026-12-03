@@ -12,6 +12,7 @@ const PROJECT_ERROR = 'Välj ett projekt.';
 const DISCARD_QUESTION = 'Raden du redigerar har ändringar som inte är sparade. Vill du slänga dem?';
 const DISCARD_OPTIONS = { confirmText: 'Släng ändringarna', cancelText: 'Fortsätt redigera' };
 const EDITING_ERROR = 'Spara eller avbryt redigeringen av raden först.';
+const GONE_ERROR = 'Posten finns inte längre. Spara igen.';
 
 /**
  * Det som skrivits i snabbinmatningen. Ligger kvar i modulen när sidan ritas om, t.ex. vid byte av månad
@@ -43,6 +44,8 @@ function projectSelect(choices, selected) {
 const hoursField = (minutes) => formatHours(minutes).replace(/ h$/, '');
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+const highestId = (rows) => rows.reduce((a, b) => (b.id > a.id ? b : a));
 
 /** Ctrl+Enter (eller Cmd+Enter) skickar formuläret. */
 function submitOnCtrlEnter(event) {
@@ -168,25 +171,32 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     /** "Det finns redan …": lägg ihop med posten med högst id, eller spara en ny post ändå. */
     function askDuplicate(entry, existing) {
       const total = existing.reduce((sum, r) => sum + r.minutes, 0);
-      const target = existing.reduce((a, b) => (b.id > a.id ? b : a));
-      const label = projectLabel(target.customerName, target.projectName);
-      const choose = (button, write, ready = () => true) => async () => {
+      const shown = highestId(existing);
+      const label = projectLabel(shown.customerName, shown.projectName);
+      /** write svarar 'saved', 'editing' (raden har osparade ändringar) eller 'gone' (posten finns inte längre). */
+      const choose = (button, write) => async () => {
         if (isBusy()) return;
         clearError(form);
-        if (!ready()) return;
+        let outcome;
         try {
-          await busy(button, write);
+          outcome = await busy(button, write);
         } catch (err) {
           return void showError(form, errorText(err));
+        }
+        if (outcome === 'editing') return void showError(form, EDITING_ERROR);
+        if (outcome === 'gone') {
+          hideQuestion();
+          return void showError(form, GONE_ERROR);
         }
         saved(entry);
       };
       const merge = h('button', { type: 'button', class: 'zb-btn zb-btn--primary' }, 'Lägg ihop');
       const separate = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost' }, 'Spara separat');
-      merge.addEventListener('click', choose(merge, () => api.update('time_entries', `id=eq.${target.id}`, {
-        minutes: target.minutes + entry.minutes, notes: mergeNotes(target.notes, entry.notes),
-      }), () => mayMergeInto(target.id)));
-      separate.addEventListener('click', choose(separate, () => api.insert('time_entries', entry)));
+      merge.addEventListener('click', choose(merge, () => mergeInto(entry)));
+      separate.addEventListener('click', choose(separate, async () => {
+        await api.insert('time_entries', entry);
+        return 'saved';
+      }));
       question.replaceChildren(
         h('p', { class: 'zb-small' }, `Det finns redan ${formatHours(total)} för ${label} ${entry.date}.`),
         h('div', { class: 'zb-form__actions' }, merge, separate));
@@ -194,18 +204,24 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     }
 
     /**
-     * Posten som läggs ihop får inte samtidigt ha osparade ändringar i redigeringen, eftersom de annars skulle
-     * skriva över den ihoplagda summan. En öppen redigering utan ändringar stängs.
+     * Lägger ihop med posten som har högst id för samma dag och projekt. Posten hämtas på nytt vid klicket, så
+     * att summan bygger på dess värden just nu (den kan ha redigerats eller tagits bort medan frågan visades).
+     * En rad med osparade ändringar i redigeringen läggs inte ihop, eftersom ändringarna annars skulle skriva
+     * över summan. En öppen redigering utan ändringar stängs.
      */
-    function mayMergeInto(id) {
-      if (state.editor?.id !== id) return true;
-      if (state.editor.dirty()) {
-        showError(form, EDITING_ERROR);
-        return false;
+    async function mergeInto(entry) {
+      const current = await sameDayInDatabase(entry.date, entry.project_id);
+      if (current.length === 0) return 'gone';
+      const target = highestId(current);
+      if (state.editor?.id === target.id) {
+        if (state.editor.dirty()) return 'editing';
+        state.editor = null;
+        drawList();
       }
-      state.editor = null;
-      drawList();
-      return true;
+      const rows = await api.update('time_entries', `id=eq.${target.id}`, {
+        minutes: target.minutes + entry.minutes, notes: mergeNotes(target.notes, entry.notes),
+      });
+      return rows.length > 0 ? 'saved' : 'gone';
     }
 
     /** Efter lyckat sparande: timmar och anteckningar töms, datum och projekt ligger kvar. */
@@ -232,6 +248,10 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     if (state.loaded && date >= range.from && date <= range.to) {
       return state.rows.filter((r) => r.date === date && r.projectId === projectId);
     }
+    return sameDayInDatabase(date, projectId);
+  }
+
+  async function sameDayInDatabase(date, projectId) {
     const rows = await api.select('time_entries', `${TIME_SELECT}&date=eq.${date}&project_id=eq.${projectId}&order=id.desc`);
     return rows.map(toTimeRow);
   }
@@ -423,7 +443,8 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     return { id: row.id, form, dirty: () => snapshot() !== initial, focus: () => fields.hours.focus() };
   }
 
-  setLeaveGuard(() => quick.hasText() || Boolean(state.editor?.dirty()));
+  // Snabbinmatningens text behålls i draft när Tid ritas om, så den räknas bara när sidan lämnas.
+  setLeaveGuard((target) => Boolean(state.editor?.dirty()) || (target?.path !== '/tid' && quick.hasText()));
   el.replaceChildren(h('div', { class: 'zb-time' }, h('h1', { class: 'zb-h2' }, 'Tid'), quick.form, list));
   quick.focus();
   await reloadList();

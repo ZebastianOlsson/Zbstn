@@ -69,22 +69,28 @@ function start() {
   let renderCount = 0;
   let leaveGuard = null;
   let shownHash = location.hash;
+  let approvedHash = null; // adressen som en vy själv bett om via navigate (vyn har redan frågat)
 
-  const hasUnsaved = () => Boolean(leaveGuard?.());
+  /** target = { path } för en ny adress i appen, eller null när appen lämnas (Logga ut, stängd flik). */
+  const hasUnsaved = (target) => Boolean(leaveGuard?.(target));
 
   /** Frågar ägaren om sidan har osparad inmatning. Svarar true om det går att lämna. */
-  function mayLeave() {
-    return hasUnsaved() ? confirmDialog(LEAVE_QUESTION, LEAVE_OPTIONS) : Promise.resolve(true);
+  function mayLeave(target) {
+    return hasUnsaved(target) ? confirmDialog(LEAVE_QUESTION, LEAVE_OPTIONS) : Promise.resolve(true);
   }
 
   function navigate(hash) {
-    if (location.hash === hash) render();
-    else location.hash = hash;
+    if (location.hash === hash) {
+      render();
+      return;
+    }
+    location.hash = hash;
+    approvedHash = location.hash;
   }
 
   function buildLayout() {
     const logout = h('button', { type: 'button', class: 'zb-nav__logout', onclick: async () => {
-      if (await mayLeave()) api.signOut();
+      if (await mayLeave(null)) api.signOut();
     } }, 'Logga ut');
     const links = NAV.map((item) => h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label)));
     const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' });
@@ -133,10 +139,14 @@ function start() {
       const view = await route.load();
       if (current !== renderCount) return;
       /**
-       * setLeaveGuard(fn): vyn anger en funktion som svarar true så länge sidan har inmatning som inte är sparad.
-       * Då frågar appen innan den byter sida (annan sökväg i adressen; bara ny frågesträng räknas inte), innan
-       * Logga ut och när fliken stängs eller laddas om. Vakten tas bort när nästa sida ritas, och en vy som ritats
-       * om sätter den igen. Byten inom vyn (t.ex. ny månad via navigate) får vyn själv fråga om.
+       * setLeaveGuard(fn): vyn anger fn(target) som svarar true så länge något osparat skulle gå förlorat.
+       * - Appen frågar ("Lämna sidan ändå?") vid varje ändring av adressen, även när bara frågesträngen ändras
+       *   (bakåt/framåt i webbläsaren, inskriven adress), utom när vyn själv bett om adressen via navigate: då
+       *   ansvarar vyn för att ha frågat först. Appen frågar också innan Logga ut och när fliken stängs eller
+       *   laddas om.
+       * - target är { path } för en ny adress i appen och null när appen lämnas. Vyn kan använda det för att
+       *   släppa inmatning som den själv behåller när den ritas om på samma sökväg.
+       * - Vakten tas bort när nästa sida ritas, också när samma vy ritas om; vyn sätter den då igen.
        */
       const setLeaveGuard = (fn) => {
         if (current === renderCount) leaveGuard = fn;
@@ -151,8 +161,11 @@ function start() {
   api.onSignedOut(() => render());
   window.addEventListener('hashchange', async () => {
     const target = location.hash;
-    if (hasUnsaved() && parseHash(target).path !== parseHash(shownHash).path) {
-      if (!(await mayLeave())) {
+    const approved = target === approvedHash;
+    approvedHash = null;
+    const next = { path: parseHash(target).path };
+    if (!approved && hasUnsaved(next)) {
+      if (!(await mayLeave(next))) {
         // Stanna: adressen återställs utan att sidan ritas om, så att inmatningen ligger kvar.
         if (location.hash === target) history.replaceState(history.state, '', shownHash || location.pathname);
         return;
@@ -162,7 +175,7 @@ function start() {
     render();
   });
   window.addEventListener('beforeunload', (event) => {
-    if (hasUnsaved()) event.preventDefault();
+    if (hasUnsaved(null)) event.preventDefault();
   });
   render();
 }
