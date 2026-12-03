@@ -12,6 +12,7 @@ const START = '#/tid';
  * Vyerna läggs till här av de uppgifter som skapar dem.
  */
 export const routes = {
+  '/tid': () => import('./views/time.js'),
   '/kunder': () => import('./views/customers.js'),
 };
 

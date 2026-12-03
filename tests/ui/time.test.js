@@ -1,0 +1,472 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openApp } from './harness.js';
+
+const NOW = '2026-12-03T10:00:00Z';
+const NETWORK = 'Kunde inte nå databasen. Kontrollera uppkopplingen och försök igen.';
+const KUND = { id: 1, name: 'Kund AB', is_active: true };
+const EXEMPEL = { id: 2, name: 'Exempelbolaget AB', is_active: true };
+const LOPANDE = { id: 10, customer_id: 1, name: 'Löpande', is_active: true };
+const EX_LOPANDE = { id: 20, customer_id: 2, name: 'Löpande', is_active: true };
+
+const entry = (id, date, minutes, notes = '', project_id = 10) => ({ id, date, minutes, notes, project_id });
+
+/**
+ * En låtsad databas för tidposter: GET filtrerar på datum, projekt och id, POST/PATCH/DELETE ändrar raderna.
+ * hooks.post/patch/del(req) kan returnera ett eget svar (eller kasta för nätfel) i stället för standardsvaret.
+ */
+function fakeDb({ entries = [], customers = [KUND, EXEMPEL], projects = [LOPANDE, EX_LOPANDE], hooks = {} } = {}) {
+  const db = { entries: entries.map((e) => ({ ...e })), nextId: 100 };
+  const toApi = (e) => {
+    const p = projects.find((x) => x.id === e.project_id);
+    const c = customers.find((x) => x.id === p.customer_id);
+    return { ...e, projects: { name: p.name, customer_id: p.customer_id, customers: { name: c.name } } };
+  };
+  const matching = (path) => {
+    let rows = db.entries;
+    for (const [key, value] of new URLSearchParams(path.split('?')[1])) {
+      if (!['date', 'id', 'project_id'].includes(key)) continue;
+      const [op, arg] = [value.slice(0, value.indexOf('.')), value.slice(value.indexOf('.') + 1)];
+      rows = rows.filter((r) => {
+        const v = String(r[key]);
+        return op === 'eq' ? v === arg : op === 'gte' ? v >= arg : op === 'lte' ? v <= arg : true;
+      });
+    }
+    return rows;
+  };
+  const sorted = (rows) => [...rows].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1));
+  const routes = [
+    { path: /^\/rest\/v1\/customers\?/, reply: () => ({ json: customers }) },
+    { path: /^\/rest\/v1\/projects\?/, reply: () => ({ json: projects }) },
+    { path: /^\/rest\/v1\/time_entries\?/, reply: (req) => ({ json: sorted(matching(req.path)).map(toApi) }) },
+    {
+      method: 'POST', path: /^\/rest\/v1\/time_entries/, reply: async (req) => {
+        const custom = await hooks.post?.(req);
+        if (custom) return custom;
+        const row = { id: db.nextId++, ...req.body };
+        db.entries.push(row);
+        return { status: 201, json: [toApi(row)] };
+      },
+    },
+    {
+      method: 'PATCH', path: /^\/rest\/v1\/time_entries/, reply: async (req) => {
+        const custom = await hooks.patch?.(req);
+        if (custom) return custom;
+        const rows = matching(req.path);
+        for (const r of rows) Object.assign(r, req.body);
+        return { json: rows.map(toApi) };
+      },
+    },
+    {
+      method: 'DELETE', path: /^\/rest\/v1\/time_entries/, reply: (req) => {
+        const gone = matching(req.path);
+        db.entries = db.entries.filter((r) => !gone.includes(r));
+        return { json: gone.map(toApi) };
+      },
+    },
+  ];
+  return { db, routes };
+}
+
+async function open(t, { entries, customers, projects, hooks, hash = '#/tid', now = NOW, before } = {}) {
+  const fake = fakeDb({ entries, customers, projects, hooks });
+  const app = await openApp({ hash, now, routes: fake.routes });
+  t.after(app.close);
+  if (before) {
+    await app.page.evaluate(before);
+    await app.page.reload();
+  }
+  await app.page.locator('.zb-time__list[data-state="ready"], .zb-time__list[data-state="error"]').waitFor();
+  return { ...app, db: fake.db, quick: app.page.getByRole('form', { name: 'Ny tid' }) };
+}
+
+const writes = (app) => app.requests.filter((r) => r.method !== 'GET');
+const rowFor = (page, text) => page.locator('.zb-time__row', { hasText: text });
+
+async function waitUntil(fn, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
+    if (fn()) return;
+  }
+  throw new Error('Väntade förgäves');
+}
+
+test('spara dag skickar minuter och normaliserade anteckningar', async (t) => {
+  const app = await open(t, { before: () => localStorage.setItem('zb.lastProject', '10') });
+  const { page, quick } = app;
+  assert.equal(await quick.getByLabel('Projekt').inputValue(), '10');
+  await quick.getByLabel('Timmar').fill('7,5');
+  await quick.getByLabel('Anteckningar').fill('a\n  b');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  // Listan har laddats om och visar den nya posten.
+  await rowFor(page, '2026-12-03').waitFor();
+  const [post] = writes(app);
+  assert.equal(post.method, 'POST');
+  assert.deepEqual(post.body, { date: '2026-12-03', project_id: 10, minutes: 450, notes: '- a\n  - b' });
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '');
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), '');
+  assert.equal(await quick.getByLabel('Datum').inputValue(), '2026-12-03');
+  assert.equal(await quick.getByLabel('Projekt').inputValue(), '10');
+  assert.equal(await page.evaluate(() => localStorage.getItem('zb.lastProject')), '10');
+  assert.deepEqual(app.errors, []);
+});
+
+test('förvalt datum är dagens lokala datum', async (t) => {
+  const app = await open(t, { now: '2026-12-03T23:30:00Z' });
+  const { page, quick } = app;
+  assert.equal(await quick.getByLabel('Datum').inputValue(), '2026-12-04');
+  assert.equal(await page.evaluate(() => document.activeElement?.name), 'hours');
+  assert.equal(await page.getByRole('heading', { name: 'December 2026' }).count(), 1);
+});
+
+test('samma dag: lägg ihop uppdaterar befintlig post', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a')] });
+  const { page, quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('7,5');
+  await quick.getByLabel('Anteckningar').fill('b');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByText('Det finns redan 7,5 h för Kund AB – Löpande 2026-12-03.').waitFor();
+  assert.deepEqual(writes(app), []);
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await rowFor(page, '15 h').waitFor();
+  const [patch, ...rest] = writes(app);
+  assert.deepEqual(rest, []);
+  assert.equal(patch.method, 'PATCH');
+  assert.match(patch.path, /^\/rest\/v1\/time_entries\?id=eq\.5$/);
+  assert.deepEqual(patch.body, { minutes: 900, notes: '- a\n- b' });
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '');
+  assert.equal(await quick.getByText('Det finns redan').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('samma dag: spara separat skapar en ny post', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a')] });
+  const { page, quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('button', { name: 'Spara separat' }).click();
+  await rowFor(page, '1 h').waitFor();
+  const [post, ...rest] = writes(app);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(post.body, { date: '2026-12-03', project_id: 10, minutes: 60, notes: '' });
+});
+
+test('samma dag utanför månaden frågas i databasen och läggs ihop med högsta id', async (t) => {
+  const app = await open(t, { entries: [entry(7, '2026-10-05', 60, '- x'), entry(8, '2026-10-05', 120, '- y')] });
+  const { page, quick } = app;
+  await quick.getByLabel('Datum').fill('2026-10-05');
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('1');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByText('Det finns redan 3 h för Kund AB – Löpande 2026-10-05.').waitFor();
+  const lookup = app.requests.find((r) => r.path.includes('date=eq.2026-10-05'));
+  assert.match(lookup.path, /project_id=eq\.10/);
+  await quick.getByRole('button', { name: 'Lägg ihop' }).click();
+  await page.waitForFunction(() => document.querySelector('input[name="hours"]').value === '');
+  const [patch] = writes(app);
+  assert.match(patch.path, /id=eq\.8$/);
+  assert.deepEqual(patch.body, { minutes: 180, notes: '- y' });
+});
+
+test('nätfel: formuläret behåller texten och knappen blir klickbar', async (t) => {
+  const app = await open(t, {
+    hooks: { post: () => { throw new Error('nätet är nere'); } },
+  });
+  const { quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('7,5');
+  await quick.getByLabel('Anteckningar').fill('genomgång\n  underpunkt');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('alert').filter({ hasText: NETWORK }).waitFor();
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '7,5');
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'genomgång\n  underpunkt');
+  assert.equal(await quick.getByLabel('Datum').inputValue(), '2026-12-03');
+  assert.equal(await quick.getByLabel('Projekt').inputValue(), '10');
+  assert.equal(await quick.getByRole('button', { name: 'Spara dag' }).isDisabled(), false);
+});
+
+test('databasens fel visas ordagrant och texten ligger kvar', async (t) => {
+  const app = await open(t, {
+    hooks: { post: () => ({ status: 400, json: { code: 'ZB400', message: 'Välj ett projekt.' } }) },
+  });
+  const { quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('2');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Välj ett projekt.' }).waitFor();
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '2');
+});
+
+test('dubbelklick sparar en gång', async (t) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const app = await open(t, { hooks: { post: async () => { await gate; } } });
+  const { page, quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('3');
+  await quick.getByRole('button', { name: 'Spara dag' }).dblclick();
+  await quick.getByLabel('Timmar').press('Control+Enter');
+  await waitUntil(() => writes(app).length >= 1);
+  release();
+  await page.waitForFunction(() => document.querySelector('input[name="hours"]').value === '');
+  await rowFor(page, '3 h').waitFor();
+  assert.equal(writes(app).length, 1);
+});
+
+test('Ctrl+Enter sparar dagen', async (t) => {
+  const app = await open(t);
+  const { page, quick } = app;
+  await quick.getByLabel('Projekt').selectOption('20');
+  await quick.getByLabel('Timmar').fill('4');
+  await quick.getByLabel('Anteckningar').press('Control+Enter');
+  await rowFor(page, 'Exempelbolaget AB').waitFor();
+  assert.equal(writes(app)[0].body.project_id, 20);
+});
+
+test('ogiltiga timmar visar tipset', async (t) => {
+  const app = await open(t);
+  const { quick } = app;
+  await quick.getByLabel('Projekt').selectOption('10');
+  await quick.getByLabel('Timmar').fill('abc');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Skriv timmar som 7 eller 7,5.' }).waitFor();
+  await quick.getByLabel('Timmar').fill('25');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Timmar måste vara mellan 0 och 24.' }).waitFor();
+  assert.deepEqual(writes(app), []);
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '25');
+});
+
+test('utan valt projekt skickas inget', async (t) => {
+  const app = await open(t);
+  const { quick } = app;
+  assert.equal(await quick.getByLabel('Projekt').inputValue(), '');
+  await quick.getByLabel('Timmar').fill('2');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await quick.getByRole('alert').filter({ hasText: 'Välj ett projekt.' }).waitFor();
+  assert.deepEqual(writes(app), []);
+});
+
+test('senast använda projekt som blivit inaktivt förväljs inte', async (t) => {
+  const app = await open(t, {
+    projects: [LOPANDE, EX_LOPANDE, { id: 11, customer_id: 1, name: 'Avslutat', is_active: false }],
+    before: () => localStorage.setItem('zb.lastProject', '11'),
+  });
+  const select = app.quick.getByLabel('Projekt');
+  assert.equal(await select.inputValue(), '');
+  assert.equal(await select.locator('option[value="11"]').count(), 0);
+});
+
+test('månadslistan visar veckosumma och hela veckan', async (t) => {
+  const week50 = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']
+    .map((d, i) => entry(20 + i, d, 450, '- byggde exportfunktion'));
+  const app = await open(t, {
+    hash: '#/tid?m=2026-12',
+    entries: [
+      entry(1, '2026-11-30', 480, '- förra månaden'),
+      entry(2, '2026-12-01', 450, '- genomgång av kravlista\n  - underpunkt\n- möte med beställaren'),
+      entry(3, '2026-12-03', 450, '- skrev dokumentation'),
+      ...week50,
+    ],
+  });
+  const { page } = app;
+  const range = app.requests.find((r) => r.path.startsWith('/rest/v1/time_entries'));
+  assert.match(range.path, /date=gte\.2026-11-30&date=lte\.2027-01-03&order=date\.desc,id\.desc&limit=1000&offset=0$/);
+  assert.equal(await page.locator('.zb-time__summary').innerText(), '52,5 h · 7 dagar · snitt 7,5 h/dag');
+  const weeks = page.locator('.zb-time__week');
+  assert.equal(await weeks.count(), 2);
+  const v50 = await weeks.nth(0).locator('.zb-time__weekhead').innerText();
+  const v49 = await weeks.nth(1).locator('.zb-time__weekhead').innerText();
+  assert.match(v50, /V\. 50\s+37,5 h/);
+  assert.doesNotMatch(v50, /hela veckan/);
+  assert.match(v49, /V\. 49\s+15 h\s+\(hela veckan 23 h\)/);
+  // November-dagen räknas i hela veckan men visas inte.
+  assert.equal(await rowFor(page, '2026-11-30').count(), 0);
+  const row = rowFor(page, '2026-12-01');
+  assert.match(await row.innerText(), /2026-12-01\s+tis\s+Kund AB\s+7,5 h\s+genomgång av kravlista · möte med beställaren/);
+});
+
+test('tom månad visar Ingen tid', async (t) => {
+  const app = await open(t);
+  await app.page.getByText('Ingen tid i december 2026.').waitFor();
+  assert.equal(await app.page.locator('.zb-time__summary').innerText(), '0 h · 0 dagar · snitt 0 h/dag');
+});
+
+test('kundfiltret i adressen filtrerar listan och summan', async (t) => {
+  const app = await open(t, {
+    hash: '#/tid?m=2026-12&kund=2',
+    entries: [entry(1, '2026-12-01', 450), entry(2, '2026-12-02', 120, '', 20)],
+  });
+  const { page } = app;
+  assert.equal(await page.getByLabel('Kund', { exact: true }).inputValue(), '2');
+  assert.equal(await page.locator('.zb-time__row').count(), 1);
+  assert.equal(await page.locator('.zb-time__summary').innerText(), '2 h · 1 dag · snitt 2 h/dag');
+  await page.getByLabel('Kund', { exact: true }).selectOption('');
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-12');
+  await page.locator('.zb-time__row').nth(1).waitFor();
+});
+
+test('◂ ▸ byter månad i adressen och behåller osparad snabbinmatning', async (t) => {
+  const app = await open(t, { hash: '#/tid?m=garbage', entries: [entry(1, '2026-11-20', 60)] });
+  const { page, quick } = app;
+  await page.getByRole('heading', { name: 'December 2026' }).waitFor();
+  await quick.getByLabel('Timmar').fill('6');
+  await quick.getByLabel('Anteckningar').fill('halvskriven punkt');
+  await page.getByRole('button', { name: 'Föregående månad' }).click();
+  await page.getByRole('heading', { name: 'November 2026' }).waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/tid?m=2026-11');
+  await rowFor(page, '2026-11-20').waitFor();
+  const quickNow = page.getByRole('form', { name: 'Ny tid' });
+  assert.equal(await quickNow.getByLabel('Timmar').inputValue(), '6');
+  assert.equal(await quickNow.getByLabel('Anteckningar').inputValue(), 'halvskriven punkt');
+  await page.getByRole('button', { name: 'Nästa månad' }).click();
+  await page.getByRole('heading', { name: 'December 2026' }).waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/tid?m=2026-12');
+});
+
+test('omritad sida följer dagens datum om ägaren inte ändrat datumet', async (t) => {
+  const app = await open(t, { now: '2026-12-03T22:50:00Z' });
+  const { page, quick } = app;
+  await quick.getByLabel('Timmar').fill('6');
+  // Klockan passerar midnatt (lokal tid) innan sidan ritas om.
+  await page.clock.setFixedTime('2026-12-03T23:10:00Z');
+  await page.getByRole('button', { name: 'Nästa månad' }).click();
+  await page.getByRole('heading', { name: 'Januari 2027' }).waitFor();
+  const quickNow = page.getByRole('form', { name: 'Ny tid' });
+  assert.equal(await quickNow.getByLabel('Datum').inputValue(), '2026-12-04');
+  assert.equal(await quickNow.getByLabel('Timmar').inputValue(), '6');
+});
+
+test('redigera och ta bort en rad', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450, '- a\n  - b')] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  assert.equal(await editor.getByLabel('Datum').inputValue(), '2026-12-03');
+  assert.equal(await editor.getByLabel('Projekt').inputValue(), '10');
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '7,5');
+  assert.equal(await editor.getByLabel('Anteckningar').inputValue(), '- a\n  - b');
+  await editor.getByLabel('Timmar').fill('8');
+  await editor.getByLabel('Datum').fill('2026-12-02');
+  await editor.getByRole('button', { name: 'Spara' }).click();
+  await rowFor(page, '2026-12-02').waitFor();
+  assert.equal(await editor.count(), 0);
+  const [patch] = writes(app);
+  assert.match(patch.path, /^\/rest\/v1\/time_entries\?id=eq\.5$/);
+  assert.deepEqual(patch.body, { date: '2026-12-02', project_id: 10, minutes: 480, notes: '- a\n  - b' });
+  assert.match(await rowFor(page, '2026-12-02').innerText(), /8 h/);
+
+  await rowFor(page, '2026-12-02').click();
+  await editor.getByRole('button', { name: 'Ta bort' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Ta bort' }).click();
+  await page.getByText('Ingen tid i december 2026.').waitFor();
+  const del = writes(app)[1];
+  assert.equal(del.method, 'DELETE');
+  assert.match(del.path, /^\/rest\/v1\/time_entries\?id=eq\.5$/);
+  assert.deepEqual(app.errors, []);
+});
+
+test('ta bort kan ångras i bekräftelsen och Avbryt stänger redigeringen', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByRole('button', { name: 'Ta bort' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Avbryt' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await editor.count(), 1);
+  await editor.getByRole('button', { name: 'Avbryt' }).click();
+  await rowFor(page, '2026-12-03').waitFor();
+  assert.equal(await editor.count(), 0);
+  assert.deepEqual(writes(app), []);
+});
+
+test('redigering visar radens inaktiva projekt som val', async (t) => {
+  const old = { id: 11, customer_id: 1, name: 'Avslutat', is_active: false };
+  const app = await open(t, { projects: [LOPANDE, EX_LOPANDE, old], entries: [entry(5, '2026-12-03', 60, '', 11)] });
+  await rowFor(app.page, '2026-12-03').click();
+  const select = app.page.getByRole('form', { name: 'Redigera tid' }).getByLabel('Projekt');
+  assert.equal(await select.inputValue(), '11');
+  assert.equal(await select.locator('option:checked').innerText(), 'Kund AB – Avslutat');
+});
+
+test('osparade ändringar i en öppen rad släpps inte utan att fråga', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-03', 450), entry(6, '2026-12-02', 120)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('9');
+  // Annan rad: frågan besvaras med Avbryt och redigeringen ligger kvar.
+  await rowFor(page, '2026-12-02').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Fortsätt redigera' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  assert.equal(await editor.getByLabel('Datum').inputValue(), '2026-12-03');
+  // Månadsbyte: samma fråga, och adressen ändras inte.
+  await page.getByRole('button', { name: 'Nästa månad' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Fortsätt redigera' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => location.hash), '#/tid');
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  // Svaret Släng öppnar den andra raden.
+  await rowFor(page, '2026-12-02').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Släng ändringarna' }).click();
+  await page.waitForFunction(() => document.querySelector('form[aria-label="Redigera tid"] input[name="date"]')?.value === '2026-12-02');
+  assert.deepEqual(writes(app), []);
+});
+
+test('sparad snabbinmatning rör inte texten i en öppen redigering', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-01', 450)] });
+  const { page, quick } = app;
+  await rowFor(page, '2026-12-01').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Anteckningar').fill('halvskriven ändring');
+  await quick.getByLabel('Projekt').selectOption('20');
+  await quick.getByLabel('Timmar').fill('2');
+  await quick.getByRole('button', { name: 'Spara dag' }).click();
+  await rowFor(page, 'Exempelbolaget AB').waitFor();
+  assert.equal(await editor.getByLabel('Anteckningar').inputValue(), 'halvskriven ändring');
+});
+
+test('sparad redigering rör inte texten i snabbinmatningen', async (t) => {
+  const app = await open(t, { entries: [entry(5, '2026-12-01', 450)] });
+  const { page, quick } = app;
+  await quick.getByLabel('Timmar').fill('3');
+  await quick.getByLabel('Anteckningar').fill('påbörjad dag');
+  await rowFor(page, '2026-12-01').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('6');
+  await editor.getByRole('button', { name: 'Spara' }).click();
+  await rowFor(page, '6 h').waitFor();
+  assert.equal(await quick.getByLabel('Timmar').inputValue(), '3');
+  assert.equal(await quick.getByLabel('Anteckningar').inputValue(), 'påbörjad dag');
+});
+
+test('misslyckad redigering behåller texten och visar felet', async (t) => {
+  const app = await open(t, {
+    entries: [entry(5, '2026-12-01', 450)],
+    hooks: { patch: () => ({ status: 400, json: { code: 'ZB400', message: 'Timmar måste vara mellan 0 och 24.' } }) },
+  });
+  const { page } = app;
+  await rowFor(page, '2026-12-01').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('5');
+  await editor.getByRole('button', { name: 'Spara' }).click();
+  await editor.getByRole('alert').filter({ hasText: 'Timmar måste vara mellan 0 och 24.' }).waitFor();
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '5');
+  assert.equal(await editor.getByRole('button', { name: 'Spara' }).isDisabled(), false);
+});
+
+test('listan som inte går att hämta visar felet men snabbinmatningen fungerar', async (t) => {
+  const fake = fakeDb();
+  const app = await openApp({
+    now: NOW,
+    routes: [{ path: /^\/rest\/v1\/time_entries\?/, reply: () => { throw new Error('nere'); } }, ...fake.routes],
+  });
+  t.after(app.close);
+  const { page } = app;
+  await page.locator('.zb-time__list').getByRole('alert').filter({ hasText: NETWORK }).waitFor();
+  assert.equal(await page.getByRole('form', { name: 'Ny tid' }).getByLabel('Timmar').count(), 1);
+});
