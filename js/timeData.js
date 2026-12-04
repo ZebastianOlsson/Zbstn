@@ -47,11 +47,15 @@ export function projectOptions(customers, projects) {
     .sort((a, b) => a.label.localeCompare(b.label, 'sv'));
 }
 
-/** Månaden i adressens m=ÅÅÅÅ-MM. Saknas den eller är den trasig gäller dagens månad. */
-export function monthParam(m, today) {
+/** Månaden i en adress som m=ÅÅÅÅ-MM, eller null om värdet saknas eller är trasigt. */
+export function parseMonth(m) {
   const match = /^([0-9]{4})-([0-9]{2})$/.exec(m ?? '');
   const year = match ? Number(match[1]) : 0;
   const month = match ? Number(match[2]) : 0;
-  if (year >= 1 && month >= 1 && month <= 12) return { year, month };
-  return { year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) };
+  return year >= 1 && month >= 1 && month <= 12 ? { year, month } : null;
+}
+
+/** Månaden i adressens m=ÅÅÅÅ-MM. Saknas den eller är den trasig gäller dagens månad. */
+export function monthParam(m, today) {
+  return parseMonth(m) ?? { year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) };
 }

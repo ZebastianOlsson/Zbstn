@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  entryState, dashboardCards, toInvoice, weeklyHours, monthlyHours, perCustomer,
+  entryState, countsAsPaidIn, dashboardCards, toInvoice, weeklyHours, monthlyHours, perCustomer,
 } from '../../js/core/dashboard.js';
 
 const KUND = { customerId: 1, customerName: 'Kund AB' };
@@ -172,6 +172,20 @@ test('betalt i år drar av återbetald kredit samma år', () => {
     invoice({ id: 6, total_ore: -100_000, is_credit_note: true, paid_date: '2026-05-01' }),
   ];
   assert.equal(dashboardCards([], invoices, '2026-06-15').paidThisYearOre, 500_000);
+});
+
+test('countsAsPaidIn är samma urval som Betalt i år', () => {
+  const invoices = [
+    invoice({ id: 1, status: 'paid', paid_date: '2026-02-01', total_ore: 1_000_000, is_credited: true }),
+    invoice({ id: 2, status: 'paid', paid_date: '2025-12-31', total_ore: 400_000 }),
+    invoice({ id: 3, total_ore: -1_000_000, is_credit_note: true, original_paid: true, refunded_date: '2026-04-01' }),
+    invoice({ id: 4, total_ore: -200_000, is_credit_note: true, original_paid: true }),
+    invoice({ id: 5, total_ore: -100_000, is_credit_note: true, paid_date: '2026-05-01' }),
+    invoice({ id: 6 }),
+  ];
+  const rows = invoices.filter((inv) => countsAsPaidIn(inv, '2026'));
+  assert.deepEqual(rows.map((r) => r.id), [1, 3]);
+  assert.equal(sum(rows, 'total_ore'), dashboardCards([], invoices, '2026-06-15').paidThisYearOre);
 });
 
 test('snitt per arbetsdag denna månad', () => {

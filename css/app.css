@@ -485,6 +485,8 @@ a { color: var(--zb-green); }
 .zb-invoices__filters { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; }
 .zb-invoices__filters .zb-field { width: 15rem; }
 .zb-invoices__empty { margin: 0; color: var(--zb-text-muted); }
+.zb-invoices__paid { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
+.zb-invoices__paidline { margin: 0; }
 .zb-invoices__tablewrap,
 .zb-invoice__tablewrap { overflow-x: auto; position: relative; } /* relative: den dolda rubriken stannar i rutan */
 

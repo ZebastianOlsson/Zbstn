@@ -3,6 +3,7 @@
 import { ApiError, MESSAGES } from './api.js';
 import { displayStatus, lineAmount, invoiceTotals } from './core/invoice.js';
 import { buildInvoiceDocument } from './core/invoiceDocument.js';
+import { countsAsPaidIn } from './core/dashboard.js';
 
 export const PDF_BUCKET = 'fakturor';
 const NOT_FOUND = 'Fakturan finns inte.';
@@ -17,16 +18,18 @@ const STATUS_GROUPS = {
 
 /**
  * Rader från invoice_list som passar filtret. status 'all' eller okänt värde tar med alla, och customerId
- * (tal eller text) tomt eller null tar med alla kunder. Ordningen behålls.
+ * (tal eller text) tomt eller null tar med alla kunder. paidYear (ÅÅÅÅ) tar bara med det som räknas in i Betalt i
+ * år (countsAsPaidIn); tomt eller null tar med alla. Ordningen behålls.
  * @param {object[]} rows
- * @param {{ status?: string, customerId?: number|string|null }} filter
+ * @param {{ status?: string, customerId?: number|string|null, paidYear?: string|null }} filter
  * @param {string} today ÅÅÅÅ-MM-DD, för förfallna
  */
-export function filterInvoices(rows, { status = 'all', customerId = null } = {}, today) {
+export function filterInvoices(rows, { status = 'all', customerId = null, paidYear = null } = {}, today) {
   const statuses = STATUS_GROUPS[status] ?? null;
   const customer = customerId == null || customerId === '' ? null : String(customerId);
   return rows.filter((r) => (statuses === null || statuses.includes(displayStatus(r, today)))
-    && (customer === null || String(r.customer_id) === customer));
+    && (customer === null || String(r.customer_id) === customer)
+    && (!paidYear || countsAsPaidIn(r, paidYear)));
 }
 
 /** Namnet på den nedladdade filen: Faktura-7.pdf, Kreditfaktura-8.pdf eller Utkast-12.pdf. */

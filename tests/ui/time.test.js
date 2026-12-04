@@ -894,3 +894,77 @@ test('inloggningsrutan går inte att stänga med Esc, och inloggningen fungerar 
   assert.equal(await page.evaluate(() => document.querySelectorAll('dialog').length), 0);
   assert.deepEqual(app.errors, []);
 });
+
+// ---- Filter i adressen: Visa ----
+
+const showSelect = (page) => page.getByLabel('Visa', { exact: true });
+
+test('tid: status=ofakturerad visar bara ofakturerade rader och väljaren står på Ofakturerad', async (t) => {
+  const app = await open(t, {
+    hash: '#/tid?m=2026-12&status=ofakturerad',
+    entries: [
+      entry(1, '2026-12-01', 450, '- ofakturerad måndag'),
+      entry(2, '2026-12-02', 120, '- utfärdad', 10, 3),
+      entry(3, '2026-12-03', 60, '- utkast', 10, 4),
+      entry(4, '2026-12-03', 30, '- betald', 10, 5),
+      entry(5, '2026-12-04', 90, '- ofakturerad fredag'),
+      entry(6, '2026-11-30', 240, '- ofakturerad november'),
+    ],
+  });
+  const { page } = app;
+  assert.equal(await showSelect(page).inputValue(), 'ofakturerad');
+  assert.deepEqual(await page.locator('.zb-time__row .zb-time__date').allTextContents(), ['2026-12-04', '2026-12-01']);
+  // Månadssumman och veckosumman räknar bara det som visas.
+  assert.equal(await page.locator('.zb-time__summary').innerText(), '9 h · 2 dagar · snitt 4,5 h/dag');
+  assert.equal(await page.locator('.zb-time__weeksum').first().innerText(), '9 h');
+  assert.equal(await page.locator('.zb-time__row--locked').count(), 0);
+  assert.equal(await page.getByText('Faktura 7').count(), 0);
+  // Ett ogiltigt värde betyder alla.
+  await page.evaluate(() => { location.hash = '#/tid?m=2026-12&status=trasig'; });
+  await page.locator('.zb-time__row').nth(4).waitFor();
+  assert.equal(await showSelect(page).inputValue(), '');
+  assert.deepEqual(app.errors, []);
+});
+
+test('tid: byte av Visa uppdaterar adressen och månadsbyte behåller valet', async (t) => {
+  const app = await open(t, {
+    hash: '#/tid?m=2026-12',
+    entries: [entry(1, '2026-12-01', 450), entry(2, '2026-12-02', 120, '', 10, 3), entry(3, '2026-11-20', 60)],
+  });
+  const { page } = app;
+  assert.equal(await showSelect(page).inputValue(), '');
+  assert.equal(await page.locator('.zb-time__row').count(), 2);
+  await showSelect(page).selectOption('ofakturerad');
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-12&status=ofakturerad');
+  await page.waitForFunction(() => document.querySelectorAll('.zb-time__row').length === 1);
+  await page.getByLabel('Kund', { exact: true }).selectOption('1');
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-12&kund=1&status=ofakturerad');
+  await page.getByRole('button', { name: 'Föregående månad' }).click();
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-11&kund=1&status=ofakturerad');
+  await rowFor(page, '2026-11-20').waitFor();
+  assert.equal(await showSelect(page).inputValue(), 'ofakturerad');
+  await showSelect(page).selectOption('');
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-11&kund=1');
+  assert.deepEqual(app.errors, []);
+});
+
+test('tid: byte av Visa frågar som ett månadsbyte när en rad har osparade ändringar', async (t) => {
+  const app = await open(t, { hash: '#/tid?m=2026-12', entries: [entry(5, '2026-12-03', 450), entry(6, '2026-12-02', 120, '', 10, 3)] });
+  const { page } = app;
+  await rowFor(page, '2026-12-03').click();
+  const editor = page.getByRole('form', { name: 'Redigera tid' });
+  await editor.getByLabel('Timmar').fill('9');
+  await showSelect(page).selectOption('ofakturerad');
+  await page.getByRole('dialog').getByText('Raden du redigerar har ändringar som inte är sparade. Vill du slänga dem?').waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: 'Fortsätt redigera' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => location.hash), '#/tid?m=2026-12');
+  await page.waitForFunction(() => document.querySelector('select[name="status"]').value === '');
+  assert.equal(await editor.getByLabel('Timmar').inputValue(), '9');
+  await showSelect(page).selectOption('ofakturerad');
+  await page.getByRole('dialog').getByRole('button', { name: 'Släng ändringarna' }).click();
+  await page.waitForFunction(() => location.hash === '#/tid?m=2026-12&status=ofakturerad');
+  await page.waitForFunction(() => document.querySelectorAll('.zb-time__row--locked').length === 0
+    && document.querySelectorAll('.zb-time__row').length === 1);
+  assert.deepEqual(writes(app), []);
+});

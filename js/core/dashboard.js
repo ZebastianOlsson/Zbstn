@@ -26,6 +26,16 @@ export function entryState(invoiceId, invoiceStatus) {
   return invoiceStatus === 'draft' ? 'draft' : 'billed';
 }
 
+/**
+ * Räknas fakturan in i Betalt i år för year (text, ÅÅÅÅ)? En faktura räknas på paid_date, vad den än visas som
+ * i dag (en betald faktura som sedan krediterats räknas kvar), och en kreditfaktura på refunded_date. Samma urval
+ * ger raderna på Fakturor med betald=ÅÅÅÅ, så att kortet och listan aldrig kan skilja sig åt.
+ */
+export function countsAsPaidIn(inv, year) {
+  const date = inv.is_credit_note ? inv.refunded_date : inv.paid_date;
+  return Boolean(date?.startsWith(year));
+}
+
 const sumMinutes = (entries) => entries.reduce((sum, e) => sum + e.minutes, 0);
 const monthOf = (iso) => iso.slice(0, 7);
 const byName = (a, b) => a.customerName.localeCompare(b.customerName, 'sv') || a.customerId - b.customerId;
@@ -89,10 +99,9 @@ export function dashboardCards(entries, invoices, today) {
   const unbilled = entries.filter((e) => e.state === 'unbilled');
   const unpaid = invoices.filter((inv) => isUnpaid(inv, today));
 
-  const paidThisYearOre = invoices.reduce((sum, inv) => {
-    if (inv.is_credit_note) return inv.refunded_date?.startsWith(year) ? sum + inv.total_ore : sum;
-    return inv.paid_date?.startsWith(year) ? sum + inv.total_ore : sum;
-  }, 0);
+  const paidThisYearOre = invoices
+    .filter((inv) => countsAsPaidIn(inv, year))
+    .reduce((sum, inv) => sum + inv.total_ore, 0);
 
   return {
     weekMinutes: weekMinutesOf(entries, monday),

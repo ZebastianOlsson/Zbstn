@@ -1,9 +1,10 @@
 // Ny faktura: välj kund och period, se den ofakturerade tiden (förkryssad) med förhandssumma och skapa utkastet.
 import { h, busy, showError, clearError, errorText } from '../ui.js';
-import { formatHours, formatKronor, parseIsoDate } from '../core/format.js';
+import { formatHours, formatKronor, parseIsoDate, lastDayOfMonth } from '../core/format.js';
 import { lineAmount, previousMonth, VAT_RATE_PERCENT } from '../core/invoice.js';
 import { notesSummary } from '../core/notes.js';
 import { previewTotals, unbilledEntries } from '../invoiceData.js';
+import { parseMonth } from '../timeData.js';
 
 const CUSTOMER_ERROR = 'Välj en kund.';
 const DATE_ERROR = 'Skriv datumen som ÅÅÅÅ-MM-DD.';
@@ -30,10 +31,14 @@ function totalsRows(t) {
   ].map(([label, ore]) => h('tr', {}, h('th', { scope: 'row' }, label), h('td', { class: 'zb-num' }, formatKronor(ore))));
 }
 
-/** ctx = { api, navigate, setLeaveGuard, params: { kund? }, today } */
+/** ctx = { api, navigate, setLeaveGuard, params: { kund?, m? }, today } */
 export async function render(el, { api, navigate, setLeaveGuard, params, today }) {
   const customers = await api.select('customers', 'select=*&order=name,id');
-  const period = previousMonth(today);
+  // m=ÅÅÅÅ-MM förväljer hela månaden; utan m, eller med ett trasigt värde, gäller förra månaden.
+  const asked = parseMonth(params.m);
+  const period = asked
+    ? { from: `${lastDayOfMonth(asked.year, asked.month).slice(0, 8)}01`, to: lastDayOfMonth(asked.year, asked.month) }
+    : previousMonth(today);
   const active = customers.filter((c) => c.is_active);
   const preselected = customers.find((c) => String(c.id) === params.kund) ?? (active.length === 1 ? active[0] : null);
 

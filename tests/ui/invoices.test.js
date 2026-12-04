@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, TEST_SESSION } from './harness.js';
 import { lineAmount, invoiceTotals } from '../../js/core/invoice.js';
+import { dashboardCards } from '../../js/core/dashboard.js';
+import { formatKronor } from '../../js/core/format.js';
 
 const NOW = '2026-12-03T10:00:00Z';
 const USER = TEST_SESSION.userId;
@@ -913,5 +915,76 @@ test('kreditera när fakturan redan är krediterad laddar om sidan', async (t) =
 test('faktura som inte finns', async (t) => {
   const app = await open(t, { hash: '#/fakturor/999' });
   await app.page.getByText('Fakturan finns inte.').waitFor();
+  assert.deepEqual(app.errors, []);
+});
+
+// ---- Filter i adressen: Ny faktura med m ----
+
+test('ny faktura: m=2026-10 förväljer 2026-10-01–2026-10-31', async (t) => {
+  const app = await open(t, { hash: '#/fakturor/ny?kund=1&m=2026-10', ready: '.zb-invoice-new__entries[data-state="ready"]', entries: [
+    entry(1, '2026-10-05', 60, '- oktober'), entry(2, '2026-10-31', 30, '- sista dagen'), entry(3, '2026-11-01', 90, '- november'),
+  ] });
+  const { page } = app;
+  const form = page.getByRole('form', { name: 'Ny faktura' });
+  assert.equal(await form.getByLabel('Kund').inputValue(), '1');
+  assert.equal(await form.getByLabel('Från').inputValue(), '2026-10-01');
+  assert.equal(await form.getByLabel('Till').inputValue(), '2026-10-31');
+  assert.deepEqual(await page.locator('.zb-invoice-new__table tbody tr td:nth-child(2)').allTextContents(), ['2026-10-05', '2026-10-31']);
+  // Förvalet räknas inte som en ändring.
+  await page.getByRole('navigation').getByRole('link', { name: 'Kunder' }).click();
+  await page.getByRole('heading', { name: 'Kunder' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+});
+
+test('ny faktura: ogiltigt m ignoreras', async (t) => {
+  for (const m of ['2026-13', 'garbage', '2026-1', '0000-05']) {
+    const app = await open(t, { hash: `#/fakturor/ny?kund=1&m=${m}`, ready: '.zb-invoice-new__entries[data-state="ready"]', entries: NOVEMBER });
+    const form = app.page.getByRole('form', { name: 'Ny faktura' });
+    assert.equal(await form.getByLabel('Från').inputValue(), '2026-11-01', m);
+    assert.equal(await form.getByLabel('Till').inputValue(), '2026-11-30', m);
+  }
+});
+
+// ---- Filter i adressen: betald=ÅÅÅÅ ----
+
+test('fakturor: betald=2026 visar de rader och den summa som Betalt i år bygger på', async (t) => {
+  const app = await open(t, {
+    hash: '#/kunder', entries: NOVEMBER,
+    invoices: [
+      { entryIds: [1], issued: { invoice_date: '2026-10-01', due_date: '2026-10-31' }, paid: '2026-11-20' }, // betald i år
+      { entryIds: [2], issued: { invoice_date: '2026-10-02', due_date: '2026-11-01' }, paid: '2026-11-05' }, // betald, sedan krediterad
+      { entryIds: [3], issued: { invoice_date: '2025-10-01', due_date: '2025-10-31' }, paid: '2025-11-15' }, // betald förra året
+      { entryIds: [5], customer_id: 2, issued: { invoice_date: '2026-11-01', due_date: '2026-12-31' } }, // obetald
+    ],
+  });
+  const { page, db } = app;
+  const [paid, credited, lastYear] = db.invoices;
+  // Kreditfakturan på den betalda fakturan: återbetald i år. En andra kredit är inte återbetald.
+  const credit = db.addInvoice({
+    customer_id: 1, credits_invoice_id: credited.id, status: 'issued', number: 20, refunded_date: '2026-12-02',
+    invoice_date: '2026-12-01', due_date: '2026-12-01', total_ore: -credited.total_ore,
+  });
+  db.addInvoice({ customer_id: 1, credits_invoice_id: lastYear.id, status: 'issued', number: 21, invoice_date: '2026-12-01', total_ore: -lastYear.total_ore });
+  assert.equal(credit.total_ore < 0, true);
+
+  await page.evaluate(() => { location.hash = '#/fakturor?betald=2026'; });
+  await page.locator('.zb-invoices[data-state="ready"]').waitFor();
+  const numbers = (await listRows(page)).map((r) => [r[0], r[6]]);
+  // Den betalda, den betalda som senare krediterats (visas som Krediterad) och den återbetalda kreditfakturan.
+  assert.deepEqual(numbers, [['20', 'Återbetald'], ['8', 'Krediterad'], ['7', 'Betald']]);
+
+  const expected = dashboardCards([], db.invoices.map((i) => ({ ...i, is_credit_note: i.credits_invoice_id != null })), '2026-12-03').paidThisYearOre;
+  assert.equal(expected, paid.total_ore);
+  const line = await page.locator('.zb-invoices__paidline').innerText();
+  assert.equal(line.replace(/\s/g, ' '), `Betalt och återbetalt 2026: ${formatKronor(expected).replace(/\s/g, ' ')}`);
+  assert.equal(await page.getByRole('link', { name: 'Visa alla fakturor' }).getAttribute('href'), '#/fakturor');
+
+  // Utan filtret syns alla, och ett ogiltigt värde ignoreras.
+  await page.getByRole('link', { name: 'Visa alla fakturor' }).click();
+  await page.waitForFunction(() => location.hash === '#/fakturor' && document.querySelectorAll('.zb-invoices__table tbody tr').length === 6);
+  assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
+  await page.evaluate(() => { location.hash = '#/fakturor?betald=nu'; });
+  await page.waitForFunction(() => document.querySelectorAll('.zb-invoices__table tbody tr').length === 6);
+  assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
   assert.deepEqual(app.errors, []);
 });

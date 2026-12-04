@@ -6,8 +6,10 @@ import { weekLabel } from '../core/weeks.js';
 import { normalizeNotes, notesSummary, mergeNotes } from '../core/notes.js';
 import { TIME_SELECT, toTimeRow, projectOptions, projectLabel, monthParam, isLockedRow } from '../timeData.js';
 import { billingLabel } from '../core/invoice.js';
+import { entryState } from '../core/dashboard.js';
 
 const LAST_PROJECT_KEY = 'zb.lastProject';
+const UNBILLED = 'ofakturerad';
 const DATE_ERROR = 'Skriv datumet som ÅÅÅÅ-MM-DD.';
 const PROJECT_ERROR = 'Välj ett projekt.';
 const DISCARD_QUESTION = 'Raden du redigerar har ändringar som inte är sparade. Vill du slänga dem?';
@@ -90,7 +92,7 @@ function saveLastProject(id) {
   }
 }
 
-/** ctx = { api, navigate, setLeaveGuard, params: { m?, kund? }, today } */
+/** ctx = { api, navigate, setLeaveGuard, params: { m?, kund?, status? }, today } */
 export async function render(el, { api, navigate, setLeaveGuard, params, today }) {
   const { year, month } = monthParam(params.m, today);
   const monthKey = `${year}-${String(month).padStart(2, '0')}`;
@@ -102,6 +104,8 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
   ]);
   const options = projectOptions(customers, projects);
   const kund = customers.some((c) => String(c.id) === params.kund) ? params.kund : '';
+  // status=ofakturerad visar bara tid utan faktura; allt annat betyder alla.
+  const visa = params.status === UNBILLED ? UNBILLED : '';
 
   /** rows: alla tidposter i fetchRange (utan kundfilter). editor: den rad som redigeras, eller null. */
   const state = { rows: [], loaded: false, editor: null };
@@ -274,21 +278,29 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
   const monthLabel = `${monthName(month)} ${year}`;
   const shiftMonth = (n) => addMonths(`${monthKey}-01`, n).slice(0, 7);
 
-  /** Byter månad eller kund i adressen. Osparade ändringar i en öppen rad släpps bara om ägaren säger ja. */
-  async function goTo(m, customer) {
+  /** Byter månad, kund eller visning i adressen. Osparade ändringar i en öppen rad släpps bara om ägaren säger ja. */
+  async function goTo(m, customer, nextStatus) {
     if (!(await mayDiscardEditor())) return false;
     const query = new URLSearchParams({ m });
     if (customer) query.set('kund', customer);
+    if (nextStatus) query.set('status', nextStatus);
     navigate(`#/tid?${query}`);
     return true;
   }
 
   const filter = h('select', { name: 'kund', onchange: async () => {
-    if (!(await goTo(monthKey, filter.value))) filter.value = kund;
+    if (!(await goTo(monthKey, filter.value, visa))) filter.value = kund;
   } },
   h('option', { value: '' }, 'Alla'),
   customers.map((c) => h('option', { value: c.id }, c.name)));
   filter.value = kund;
+
+  const show = h('select', { name: 'status', onchange: async () => {
+    if (!(await goTo(monthKey, kund, show.value))) show.value = visa;
+  } },
+  h('option', { value: '' }, 'Alla'),
+  h('option', { value: UNBILLED }, 'Ofakturerad'));
+  show.value = visa;
 
   const summary = h('p', { class: 'zb-small zb-time__summary' });
   const status = h('div', { class: 'zb-time__status' });
@@ -297,11 +309,12 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     h('div', { class: 'zb-time__head' },
       h('div', { class: 'zb-time__month' },
         h('button', { type: 'button', class: 'zb-btn zb-btn--ghost zb-time__step', 'aria-label': 'Föregående månad',
-          onclick: () => goTo(shiftMonth(-1), kund) }, '◂'),
+          onclick: () => goTo(shiftMonth(-1), kund, visa) }, '◂'),
         h('h2', { class: 'zb-h3 zb-time__title' }, capitalize(monthLabel)),
         h('button', { type: 'button', class: 'zb-btn zb-btn--ghost zb-time__step', 'aria-label': 'Nästa månad',
-          onclick: () => goTo(shiftMonth(1), kund) }, '▸')),
+          onclick: () => goTo(shiftMonth(1), kund, visa) }, '▸')),
       field('Kund', filter, 'zb-field zb-time__filter'),
+      field('Visa', show, 'zb-field zb-time__filter'),
       summary),
     status,
     body);
@@ -331,7 +344,8 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
   }
 
   function drawList() {
-    const visible = kund ? state.rows.filter((r) => String(r.customerId) === kund) : state.rows;
+    const visible = state.rows.filter((r) => (!kund || String(r.customerId) === kund)
+      && (visa !== UNBILLED || entryState(r.invoiceId, r.invoiceStatus) === 'unbilled'));
     summary.textContent = summaryText(summarize(visible.filter((r) => r.date.startsWith(monthKey))));
     const weeks = groupMonth(visible, year, month);
     if (weeks.length === 0) {

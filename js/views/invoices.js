@@ -1,4 +1,4 @@
-// Fakturorna: lista med status, belopp och förfallodatum, filter på status och kund i adressen.
+// Fakturorna: lista med status, belopp och förfallodatum, filter på status, kund och betalt år i adressen.
 import { h } from '../ui.js';
 import { formatKronor } from '../core/format.js';
 import { displayStatus, periodText, STATUS_LABEL } from '../core/invoice.js';
@@ -20,9 +20,14 @@ function field(label, input) {
   return h('div', { class: 'zb-field' }, h('label', { for: id }, label), input);
 }
 
-/** ctx = { api, navigate, params: { status?, kund? }, today } */
+/**
+ * ctx = { api, navigate, params: { status?, kund?, betald? }, today }
+ * betald=ÅÅÅÅ visar exakt de rader som kortet Betalt i år på Översikt räknar (countsAsPaidIn), med summan ovanför.
+ * Då gäller varken status eller kund; byter ägaren någon av dem lämnar hon det urvalet.
+ */
 export async function render(el, { api, navigate, params, today }) {
-  const status = STATUS_CHOICES.some(([value]) => value === params.status) ? params.status : 'all';
+  const paidYear = /^[0-9]{4}$/.test(params.betald ?? '') ? params.betald : '';
+  const status = !paidYear && STATUS_CHOICES.some(([value]) => value === params.status) ? params.status : 'all';
   const box = h('section', { class: 'zb-invoices', 'aria-label': 'Fakturor', 'data-state': 'loading' });
   el.replaceChildren(h('div', { class: 'zb-invoices__page' },
     h('div', { class: 'zb-invoices__top' },
@@ -33,7 +38,7 @@ export async function render(el, { api, navigate, params, today }) {
   const rows = await api.selectAll('invoice_list', 'select=*&order=number.desc.nullsfirst,id.desc');
   const customers = [...new Map(rows.map((r) => [String(r.customer_id), r.customer_name])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1], 'sv'));
-  const kund = customers.some(([id]) => id === params.kund) ? params.kund : '';
+  const kund = !paidYear && customers.some(([id]) => id === params.kund) ? params.kund : '';
 
   /** Filtren står i adressen, så att listan går att ladda om och gå tillbaka till. */
   function go(nextStatus, nextKund) {
@@ -52,12 +57,17 @@ export async function render(el, { api, navigate, params, today }) {
     customers.map(([id, name]) => h('option', { value: id }, name)));
   customerSelect.value = kund;
 
-  const shown = filterInvoices(rows, { status, customerId: kund }, today);
+  const shown = filterInvoices(rows, { status, customerId: kund, paidYear }, today);
   box.replaceChildren(
     h('div', { class: 'zb-invoices__filters' }, field('Status', statusSelect), field('Kund', customerSelect)),
+    paidYear ? h('div', { class: 'zb-invoices__paid' },
+      h('p', { class: 'zb-body zb-invoices__paidline' },
+        `Betalt och återbetalt ${paidYear}: ${formatKronor(shown.reduce((sum, r) => sum + r.total_ore, 0))}`),
+      h('a', { href: '#/fakturor' }, 'Visa alla fakturor')) : null,
     shown.length > 0 ? table(shown, today)
       : h('p', { class: 'zb-body zb-invoices__empty' }, rows.length === 0 ? 'Inga fakturor ännu.' : 'Inga fakturor med det urvalet.'));
   box.dataset.filter = `${status}|${kund}`;
+  if (paidYear) box.dataset.paid = paidYear;
   box.dataset.state = 'ready';
 }
 
