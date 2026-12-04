@@ -33,6 +33,19 @@ Hjälpfärger:
 | `green-light` | `#CFE0D6` | Sekundär text på grön |
 | `white`       | `#FFFFFF` | Text på grön |
 
+### Diagramfärger
+
+| Token                 | HEX       | Roll |
+|-----------------------|-----------|------|
+| `chart-billed`        | `#1E7F55` | Fakturerad tid i diagram |
+| `chart-unbilled`      | `#B8821A` | Ej fakturerad tid (även utkast) i diagram |
+
+Färgerna är prövade mot kortytan `card` för färgblindhet, kontrast och skillnad
+sinsemellan; skogsgrön och solgul klarade inte det som diagramfärger. De används
+bara för staplar och färgnycklar, aldrig för text. Diagrammen ligger på kortytan
+och har alltid teckenförklaring och en tabellvy, så att färgen aldrig ensam bär
+betydelsen. Ett diagram med en enda serie använder `green`.
+
 **Proportioner:** ca 55 % papper, 25 % grön, 12 % ink, 5–8 % gul.
 Gult används sparsamt.
 

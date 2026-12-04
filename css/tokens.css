@@ -19,6 +19,10 @@
   --zb-green-light: #CFE0D6;  /* sekundär text på grön */
   --zb-white: #FFFFFF;        /* text på grön */
 
+  /* Diagramfärger (BRAND.md, Diagramfärger). Bara för staplar och nycklar, aldrig för text. */
+  --zb-chart-billed: #1E7F55;   /* Fakturerad */
+  --zb-chart-unbilled: #B8821A; /* Ej fakturerad (även utkast) */
+
   /* Semantiska roller */
   --zb-bg: var(--zb-paper);
   --zb-surface: var(--zb-card);

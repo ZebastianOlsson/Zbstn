@@ -324,7 +324,7 @@ test('listan visar fakturorna med status, belopp och förfallna markerade', asyn
   assert.equal(await page.getByRole('link', { name: '7', exact: true }).getAttribute('href'), `#/fakturor/${app.db.invoices[0].id}`);
   assert.equal(await page.getByRole('link', { name: 'Ny faktura' }).getAttribute('href'), '#/fakturor/ny');
   const nav = page.getByRole('navigation');
-  assert.deepEqual(await nav.locator('.zb-nav__link').allTextContents(), ['Tid', 'Import', 'Fakturor', 'Kunder', 'Inställningar']);
+  assert.deepEqual(await nav.locator('.zb-nav__link').allTextContents(), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kunder', 'Inställningar']);
   assert.equal(await nav.getByRole('link', { name: 'Fakturor' }).getAttribute('aria-current'), 'page');
   assert.deepEqual(app.errors, []);
 });
@@ -985,6 +985,41 @@ test('fakturor: betald=2026 visar de rader och den summa som Betalt i år bygger
   assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
   await page.evaluate(() => { location.hash = '#/fakturor?betald=nu'; });
   await page.waitForFunction(() => document.querySelectorAll('.zb-invoices__table tbody tr').length === 6);
+  assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('fakturor: betald går före status och kund i adressen, och byte av Status eller Kund lämnar betald', async (t) => {
+  const app = await open(t, {
+    hash: '#/kunder', entries: NOVEMBER,
+    invoices: [
+      { entryIds: [1], issued: { invoice_date: '2026-10-01', due_date: '2026-10-31' }, paid: '2026-11-20' }, // betald, Kund AB
+      { entryIds: [5], customer_id: 2, issued: { invoice_date: '2026-11-01', due_date: '2026-12-31' } }, // obetald, Exempelbolaget AB
+    ],
+  });
+  const { page, db } = app;
+  const paidSum = `Betalt och återbetalt 2026: ${formatKronor(db.invoices[0].total_ore).replace(/\s/g, ' ')}`;
+  const paidLine = async () => (await page.locator('.zb-invoices__paidline').innerText()).replace(/\s/g, ' ');
+
+  // status=unpaid och kund=2 skulle ge den obetalda fakturan; med betald gäller bara betald.
+  await page.evaluate(() => { location.hash = '#/fakturor?betald=2026&status=unpaid&kund=2'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-paid="2026"]').waitFor();
+  assert.deepEqual((await listRows(page)).map((r) => [r[0], r[1]]), [['7', 'Kund AB']]);
+  assert.equal(await paidLine(), paidSum);
+  assert.equal(await page.getByLabel('Status').inputValue(), 'all');
+  assert.equal(await page.getByLabel('Kund').inputValue(), '');
+
+  await page.getByLabel('Status').selectOption('unpaid');
+  await page.locator('.zb-invoices[data-state="ready"][data-filter="unpaid|"]').waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/fakturor?status=unpaid');
+  assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
+  assert.deepEqual((await listRows(page)).map((r) => r[0]), ['8']);
+
+  await page.evaluate(() => { location.hash = '#/fakturor?betald=2026'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-paid="2026"]').waitFor();
+  await page.getByLabel('Kund').selectOption('2');
+  await page.locator('.zb-invoices[data-state="ready"][data-filter="all|2"]').waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/fakturor?kund=2');
   assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
   assert.deepEqual(app.errors, []);
 });

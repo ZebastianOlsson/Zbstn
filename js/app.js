@@ -6,7 +6,7 @@ import { BACKUP_DONE_EVENT } from './views/settings.js';
 import { h, lockup, showError, errorText, confirmDialog } from './ui.js';
 import * as login from './views/login.js';
 
-const START = '#/tid';
+const START = '#/';
 const LEAVE_QUESTION = 'Du har osparade ändringar. Lämna sidan ändå?';
 const LEAVE_OPTIONS = { confirmText: 'Lämna', cancelText: 'Stanna' };
 const SIGNED_OUT_REASON = 'Du har loggats ut. Logga in igen för att fortsätta.';
@@ -17,6 +17,7 @@ const SIGNED_OUT_REASON = 'Du har loggats ut. Logga in igen för att fortsätta.
  * Vyerna läggs till här av de uppgifter som skapar dem.
  */
 export const routes = {
+  '/': () => import('./views/dashboard.js'),
   '/tid': () => import('./views/time.js'),
   '/tid/import': () => import('./views/import.js'),
   '/fakturor': () => import('./views/invoices.js'),
@@ -27,6 +28,7 @@ export const routes = {
 };
 
 const NAV = [
+  { hash: '#/', label: 'Översikt' },
   { hash: '#/tid', label: 'Tid' },
   { hash: '#/tid/import', label: 'Import' },
   { hash: '#/fakturor', label: 'Fakturor' },
@@ -189,10 +191,6 @@ function start() {
     }
     shownUserId = api.session().userId;
     const { path, query } = parseHash(location.hash);
-    if (path === '/') {
-      location.replace(START); // hashchange ritar om
-      return;
-    }
     if (!layout) {
       layout = buildLayout();
       loadReminder(layout);

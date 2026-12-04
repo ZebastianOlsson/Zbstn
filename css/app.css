@@ -129,11 +129,14 @@ a { color: var(--zb-green); }
   }
 }
 
-/* Smal telefon: tätare, så att alla länkar och Logga ut får plats bredvid varandra. */
+/*
+ * Smal telefon: tätare, så att alla länkar och Logga ut får plats bredvid varandra. Loggan göms här; länken
+ * Översikt leder till startsidan.
+ */
 @media (max-width: 419.98px) {
-  .zb-nav__brand { padding: 0 0.5rem; }
+  .zb-nav__brand { display: none; }
   .zb-nav__link,
-  .zb-nav__logout { padding: 0 0.3rem; font-size: 0.75rem; }
+  .zb-nav__logout { padding: 0 0.25rem; font-size: 0.75rem; }
 }
 
 /* ---------- Inloggning ---------- */
@@ -659,4 +662,181 @@ a { color: var(--zb-green); }
   .zb-invoice-new__fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .zb-invoice-new__fields > :first-child { grid-column: 1 / -1; }
   .zb-invoice__totals { min-width: 0; width: 100%; }
+}
+
+/* ---------- Översikt ---------- */
+
+/* Dolt för ögat men kvar för skärmläsare (diagrammens tabellvy). */
+.zb-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.zb-dash { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; max-width: 1040px; }
+.zb-dash > h1 { margin: 0; }
+.zb-dash__loading { margin: 0; color: var(--zb-text-muted); }
+.zb-dash .zb-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.zb-dash__retry { padding: 0.5em 1em; }
+
+.zb-dash__cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.zb-dash__card { display: grid; align-content: start; gap: 0.35rem; padding: 1rem 1.25rem 1.1rem; }
+.zb-dash__cardlink { display: grid; gap: 0.2rem; color: var(--zb-text); text-decoration: none; border-radius: 4px; }
+.zb-dash__cardlink:hover .zb-dash__value { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.15em; }
+.zb-dash__cardlink:focus-visible,
+.zb-dash__extra:focus-visible,
+.zb-dash__table a:focus-visible { outline: 2px solid var(--zb-green); outline-offset: 3px; }
+/* Siffran: samma sans som allt annat, proportionella siffror (dataviz: stat tile). */
+.zb-dash__value {
+  font-family: var(--zb-font-body);
+  font-weight: 600;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  color: var(--zb-heading);
+  white-space: nowrap;
+}
+.zb-dash__sub { color: var(--zb-text-muted); }
+.zb-dash__nowrap { white-space: nowrap; }
+.zb-dash__extra { justify-self: start; font-weight: 500; }
+
+.zb-dash__section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; scroll-margin-top: 1.5rem; }
+.zb-dash__section:focus { outline: none; }
+.zb-dash__section h2 { margin: 0; }
+.zb-dash__empty { margin: 0; color: var(--zb-text-muted); }
+.zb-dash__chartcard { padding: 1rem 1.25rem 0.75rem; }
+
+.zb-dash__tablewrap { overflow-x: auto; position: relative; } /* relative: den dolda rubriken stannar i rutan */
+.zb-dash__table { width: 100%; border-collapse: collapse; font-size: var(--zb-size-small); }
+.zb-dash__table th {
+  font-weight: 600;
+  font-size: var(--zb-size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--zb-text-muted);
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 2px solid var(--zb-green);
+  vertical-align: bottom;
+}
+.zb-dash__table th.zb-num { text-align: right; }
+.zb-dash__table td,
+.zb-dash__table tbody th {
+  padding: 0.55rem 0.6rem;
+  border-top: 1px solid var(--zb-border);
+  border-bottom: 0;
+  font-size: var(--zb-size-small);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--zb-text);
+  vertical-align: top;
+}
+.zb-dash__table tbody tr:hover { background: var(--zb-card); }
+.zb-dash__table tbody th a { font-weight: 600; }
+.zb-dash__actions { white-space: nowrap; text-align: right; }
+.zb-dash__actions a + a { margin-left: 0.75rem; }
+.zb-dash__invoice { font-weight: 600; }
+
+/* ---------- Diagram (js/views/charts.js) ---------- */
+
+.zb-chart { position: relative; margin: 0; display: grid; gap: 0.5rem; }
+.zb-chart__plot { min-width: 0; }
+.zb-chart__svg { display: block; overflow: visible; }
+.zb-chart__legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  font-size: var(--zb-size-small);
+  color: var(--zb-text);
+}
+.zb-chart__legend li { display: inline-flex; align-items: center; gap: 0.45rem; }
+.zb-chart__swatch { width: 12px; height: 12px; border-radius: 3px; flex: 0 0 auto; }
+
+.zb-chart__grid { stroke: var(--zb-border); stroke-width: 1; shape-rendering: crispEdges; }
+.zb-chart__ytick,
+.zb-chart__xtick {
+  font-family: var(--zb-font-body);
+  font-size: 12px;
+  fill: var(--zb-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.zb-chart__value { font-family: var(--zb-font-body); font-size: 12px; font-weight: 600; fill: var(--zb-text); }
+
+.zb-chart__bar { outline: none; }
+.zb-chart__hit { fill: transparent; pointer-events: all; }
+.zb-chart__bar:hover .zb-chart__hit { fill: var(--zb-border); fill-opacity: 0.35; }
+.zb-chart__bar:focus-visible .zb-chart__hit { fill: var(--zb-border); fill-opacity: 0.35; stroke: var(--zb-green); stroke-width: 2; }
+
+.zb-chart__tooltip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  min-width: 7rem;
+  background: var(--zb-white);
+  color: var(--zb-text);
+  border: 1px solid var(--zb-border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--zb-ink) 12%, transparent);
+  padding: 0.45rem 0.65rem;
+  font-size: var(--zb-size-small);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.zb-chart__tooltip[hidden] { display: none; }
+.zb-chart__tiptitle { color: var(--zb-text-muted); font-size: var(--zb-size-label); }
+.zb-chart__tiprow { display: flex; align-items: center; gap: 0.4rem; }
+.zb-chart__tiprow strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.zb-chart__key { width: 12px; height: 2px; border-radius: 1px; flex: 0 0 auto; }
+.zb-chart__tiptotal { margin-top: 0.15rem; }
+
+/* Telefon: tabellraderna blir små kort med etiketter, så att inget behöver rullas i sidled. */
+@media (max-width: 599.98px) {
+  .zb-dash__table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .zb-dash__table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem 1rem;
+    padding: 0.75rem 0;
+    border-top: 1px solid var(--zb-border);
+  }
+  .zb-dash__table tbody tr:first-child { border-top: 2px solid var(--zb-green); }
+  .zb-dash__table tbody tr:hover { background: none; }
+  .zb-dash__table td,
+  .zb-dash__table tbody th { display: block; padding: 0; border: 0; text-align: left; }
+  .zb-dash__table tbody th { grid-column: 1 / -1; }
+  .zb-dash__table [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-weight: 600;
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--zb-text-muted);
+  }
+  .zb-dash__table .zb-dash__actions { grid-column: 1 / -1; text-align: left; }
+  .zb-dash__actions a { display: inline-block; padding: 0.2rem 0; }
+
+  .zb-dash { gap: 1.5rem; }
+  .zb-dash__sub { font-size: var(--zb-size-label); }
+  .zb-dash__chartcard { padding: 0.75rem 0.75rem 0.5rem; }
+  .zb-dash__cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .zb-dash__card { padding: 0.8rem 0.9rem 0.9rem; }
+  .zb-dash__value { font-size: 1.3rem; }
+  .zb-dash__cardtitle { font-size: 0.6875rem; letter-spacing: 0.1em; }
 }

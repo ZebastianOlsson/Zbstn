@@ -26,9 +26,9 @@ test('utan session visas inloggningen och inga JS-fel', async (t) => {
   assert.deepEqual(app.requests, []);
 });
 
-test('inloggning sparar sessionen och visar Tid', async (t) => {
+test('inloggning sparar sessionen och visar sidan i adressen', async (t) => {
   const app = await openApp({
-    session: false, hash: '#/', now: NOW,
+    session: false, hash: '#/tid', now: NOW,
     routes: [{
       method: 'POST', path: /^\/auth\/v1\/token\?grant_type=password$/,
       reply: () => ({ json: { access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600, expires_at: NOW_S + 3600, user: { id: 'user-1' } } }),

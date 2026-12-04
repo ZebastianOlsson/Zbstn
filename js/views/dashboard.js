@@ -1,0 +1,183 @@
+// Översikt: startsidan med kort, två diagram och två tabeller. Alla siffror kommer från core/dashboard.js, och varje
+// siffra länkar till de poster den räknats fram ur (Tid, Fakturor eller Ny faktura, filtrerat i adressen).
+import { h, showError, errorText } from '../ui.js';
+import { formatHours, formatKronor, monthName } from '../core/format.js';
+import { dashboardCards, toInvoice, weeklyHours, monthlyHours, perCustomer } from '../core/dashboard.js';
+import { loadDashboard } from '../dashboardData.js';
+import { barChart } from './charts.js';
+
+const NO_TIME = 'Ingen tid registrerad än.';
+const BILLED = { key: 'billed', label: 'Fakturerad', cssVar: '--zb-chart-billed' };
+const NOT_BILLED = { key: 'notBilled', label: 'Ej fakturerad (även utkast)', cssVar: '--zb-chart-unbilled' };
+const HOURS = { key: 'minutes', label: 'Timmar', cssVar: '--zb-green' };
+
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const monthText = (month) => `${monthName(Number(month.slice(5, 7)))} ${month.slice(0, 4)}`;
+const tidHref = (month, kund = null, status = null) => {
+  const query = new URLSearchParams({ m: month });
+  if (kund != null) query.set('kund', String(kund));
+  if (status) query.set('status', status);
+  return `#/tid?${query}`;
+};
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/** Ett tal med enhet som inte bryts mellan talet och enheten. */
+const nowrap = (text) => h('span', { class: 'zb-dash__nowrap' }, text);
+
+/** ctx = { api, today } */
+export async function render(el, { api, today }) {
+  const root = h('div', { class: 'zb-dash', 'data-state': 'loading' });
+  el.replaceChildren(root);
+  const heading = () => h('h1', { class: 'zb-h2' }, 'Översikt');
+
+  async function load() {
+    root.dataset.state = 'loading';
+    root.replaceChildren(heading(), h('p', { class: 'zb-body zb-dash__loading', role: 'status' }, 'Hämtar tid och fakturor…'));
+    let data;
+    try {
+      data = await loadDashboard(api);
+    } catch (err) {
+      if (!root.isConnected) return;
+      root.replaceChildren(heading());
+      const box = showError(root, errorText(err));
+      box.append(' ', h('button', { type: 'button', class: 'zb-btn zb-btn--ghost zb-dash__retry', onclick: load }, 'Försök igen'));
+      root.dataset.state = 'error';
+      return;
+    }
+    if (!root.isConnected) return;
+    draw(root, data, today);
+    root.dataset.state = 'ready';
+  }
+  await load();
+}
+
+function draw(root, { entries, invoices }, today) {
+  const month = today.slice(0, 7);
+  const year = today.slice(0, 4);
+  const c = dashboardCards(entries, invoices, today);
+  const hasTime = entries.length > 0;
+
+  const billingSection = h('section', { class: 'zb-dash__section', id: 'att-fakturera', tabindex: '-1', 'aria-labelledby': 'zb-dash-att-fakturera' },
+    h('h2', { class: 'zb-h3', id: 'zb-dash-att-fakturera' }, 'Att fakturera'),
+    toInvoiceTable(toInvoice(entries)));
+
+  const toBilling = (event) => {
+    event.preventDefault(); // ankaret får inte byta sida i adressen
+    billingSection.scrollIntoView({ block: 'start' });
+    billingSection.focus({ preventScroll: true });
+  };
+
+  const cards = h('div', { class: 'zb-dash__cards' },
+    card({ title: 'Denna vecka', href: tidHref(month), value: formatHours(c.weekMinutes), lines: [['förra veckan: ', nowrap(formatHours(c.prevWeekMinutes))]] }),
+    card({ title: 'Denna månad', href: tidHref(month), value: formatHours(c.monthMinutes), lines: [['förra månaden: ', nowrap(formatHours(c.prevMonthMinutes))]] }),
+    card({
+      title: 'Ofakturerat', href: '#att-fakturera', onclick: toBilling,
+      value: formatHours(c.unbilledMinutes), lines: [[nowrap(formatKronor(c.unbilledOre)), ' exkl. moms']],
+      extra: c.draftMinutes > 0 ? h('a', { class: 'zb-small zb-dash__extra', href: '#/fakturor?status=draft' }, `I utkast: ${formatHours(c.draftMinutes)}`) : null,
+    }),
+    card({
+      title: 'Obetalt', href: '#/fakturor?status=unpaid', value: formatKronor(c.unpaidOre),
+      lines: ['inkl. moms', count(c.overdueCount, 'förfallen', 'förfallna')],
+    }),
+    card({ title: 'Betalt i år', href: `#/fakturor?betald=${year}`, value: formatKronor(c.paidThisYearOre), lines: ['inkl. moms'] }),
+    card({
+      title: 'Snitt per arbetsdag', href: tidHref(month), value: formatHours(c.monthAverageMinutes),
+      lines: [`${count(c.monthWorkedDays, 'dag', 'dagar')} denna månad`],
+    }));
+
+  const weeklyHolder = h('div', { class: 'zb-dash__chart' });
+  const monthlyHolder = h('div', { class: 'zb-dash__chart' });
+  const customers = perCustomer(entries, invoices, today);
+
+  root.replaceChildren(
+    h('h1', { class: 'zb-h2' }, 'Översikt'),
+    cards,
+    billingSection,
+    section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
+    section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),
+    section('Per kund', customers.length > 0 ? customerTable(customers, month) : empty(NO_TIME), 'zb-dash__customers'));
+
+  if (!hasTime) return;
+  // Diagrammen ritas när de ligger på sidan, så att de får sin verkliga bredd från början.
+  weeklyHolder.append(barChart({
+    title: 'Timmar per vecka', series: [HOURS], formatValue: formatHours, ariaUnit: 'Timmar', categoryLabel: 'Vecka', unit: 60,
+    width: weeklyHolder.clientWidth,
+    bars: weeklyHours(entries, today).map((w) => ({
+      label: `Vecka ${w.week.week}`, tick: String(w.week.week), href: tidHref(w.month),
+      segments: [{ series: HOURS.key, value: w.minutes }],
+    })),
+  }));
+  monthlyHolder.append(barChart({
+    title: 'Timmar per månad i år', series: [BILLED, NOT_BILLED], formatValue: formatHours, categoryLabel: 'Månad', unit: 60,
+    width: monthlyHolder.clientWidth,
+    bars: monthlyHours(entries, today).map((m) => {
+      const name = monthName(Number(m.month.slice(5, 7)));
+      return {
+        label: capitalize(name), tick: name.slice(0, 3), href: tidHref(m.month),
+        segments: [{ series: BILLED.key, value: m.billedMinutes }, { series: NOT_BILLED.key, value: m.notBilledMinutes }],
+      };
+    }),
+  }));
+}
+
+/** Ett kort. Rubriken, siffran och raderna under är en länk; extra är en egen länk under den. */
+function card({ title, href, onclick, value, lines, extra = null }) {
+  return h('article', { class: 'zb-card zb-dash__card' },
+    h('a', { class: 'zb-dash__cardlink', href, onclick },
+      h('span', { class: 'zb-label zb-dash__cardtitle' }, title),
+      h('span', { class: 'zb-dash__value' }, value),
+      lines.map((line) => h('span', { class: 'zb-small zb-dash__sub' }, line))),
+    extra);
+}
+
+function section(title, content, className = '') {
+  const id = `zb-dash-${title.toLowerCase().replace(/[^a-zåäö]+/g, '-')}`;
+  return h('section', { class: `zb-dash__section ${className}`.trim(), 'aria-labelledby': id },
+    h('h2', { class: 'zb-h3', id }, title),
+    content);
+}
+
+/** Diagrammen ligger på kortytan, som deras färger är prövade mot (BRAND.md, Diagramfärger). */
+const chartCard = (holder) => h('div', { class: 'zb-card zb-dash__chartcard' }, holder);
+
+const empty = (message) => h('p', { class: 'zb-body zb-dash__empty' }, message);
+
+function toInvoiceTable(rows) {
+  if (rows.length === 0) return empty('Ingen ofakturerad tid.');
+  return h('div', { class: 'zb-dash__tablewrap' },
+    h('table', { class: 'zb-dash__table zb-dash__billing' },
+      h('thead', {}, h('tr', {},
+        h('th', { scope: 'col' }, 'Månad'),
+        h('th', { scope: 'col' }, 'Kund'),
+        h('th', { scope: 'col', class: 'zb-num' }, 'Timmar'),
+        h('th', { scope: 'col', class: 'zb-num' }, 'Belopp exkl. moms'),
+        h('th', { scope: 'col' }, h('span', { class: 'zb-visually-hidden' }, 'Länkar')))),
+      h('tbody', {}, rows.map((r) => {
+        const what = `${r.customerName}, ${monthText(r.month)}`;
+        return h('tr', {},
+          h('td', { 'data-label': 'Månad' }, monthText(r.month)),
+          h('td', { 'data-label': 'Kund' }, r.customerName),
+          h('td', { class: 'zb-num', 'data-label': 'Timmar' }, formatHours(r.minutes)),
+          h('td', { class: 'zb-num', 'data-label': 'Belopp exkl. moms' }, formatKronor(r.amountOre)),
+          h('td', { class: 'zb-dash__actions' },
+            h('a', { href: tidHref(r.month, r.customerId, 'ofakturerad'), 'aria-label': `Visa tid för ${what} (ofakturerad)` }, 'Visa tid'),
+            ' ',
+            h('a', { href: `#/fakturor/ny?kund=${r.customerId}&m=${r.month}`, class: 'zb-dash__invoice', 'aria-label': `Fakturera ${what}` }, 'Fakturera')));
+      }))));
+}
+
+function customerTable(rows, month) {
+  return h('div', { class: 'zb-dash__tablewrap' },
+    h('table', { class: 'zb-dash__table' },
+      h('thead', {}, h('tr', {},
+        h('th', { scope: 'col' }, 'Kund'),
+        h('th', { scope: 'col', class: 'zb-num' }, 'Denna månad'),
+        h('th', { scope: 'col', class: 'zb-num' }, 'I år'),
+        h('th', { scope: 'col', class: 'zb-num' }, 'Ofakturerat'),
+        h('th', { scope: 'col', class: 'zb-num' }, 'Obetalt'))),
+      h('tbody', {}, rows.map((r) => h('tr', {},
+        h('th', { scope: 'row' }, h('a', { href: tidHref(month, r.customerId) }, r.customerName)),
+        h('td', { class: 'zb-num', 'data-label': 'Denna månad' }, formatHours(r.monthMinutes)),
+        h('td', { class: 'zb-num', 'data-label': 'I år' }, formatHours(r.yearMinutes)),
+        h('td', { class: 'zb-num', 'data-label': 'Ofakturerat' }, formatKronor(r.unbilledOre)),
+        h('td', { class: 'zb-num', 'data-label': 'Obetalt' }, formatKronor(r.unpaidOre)))))));
+}
