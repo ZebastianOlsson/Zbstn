@@ -134,7 +134,7 @@ export function addNoteLine(day, line) {
   if (DATE_ANYWHERE.test(plain) || isHoursToken(plain)) flag(day, FLAG.LOOKS_LIKE_DATE_OR_HOURS);
 }
 
-function newSection(lineNumber, customerName, month, status) {
+export function newSection(lineNumber, customerName, month, status) {
   return { lineNumber, customerName, month, status, days: [], lineIssues: [] };
 }
 

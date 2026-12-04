@@ -585,7 +585,8 @@ a { color: var(--zb-green); }
 }
 .zb-invoice__facts dd { margin: 0; }
 .zb-invoice__actions { display: grid; gap: 0.75rem; }
-.zb-invoice__notice {
+.zb-invoice__notice,
+.zb-import__notice {
   margin: 0;
   padding: 0.6rem 1rem;
   border: 1px solid var(--zb-border);

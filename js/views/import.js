@@ -20,7 +20,9 @@ const NOTHING_CHOSEN = 'Kryssa i minst en dag.';
 const FOUND_EXISTING = 'Det finns redan tid för några av datumen. Kontrollera raderna och importera igen.';
 const DISCARD_QUESTION = 'Du har ändrat i förhandsgranskningen. Läser du in texten på nytt försvinner ändringarna.';
 const DISCARD_OPTIONS = { confirmText: 'Läs in på nytt', cancelText: 'Behåll ändringarna' };
-const SHEET_HINT = 'Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar).';
+const SHEET_HINT = 'Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar och Status).';
+const NO_SHEET_ROWS = 'Inga rader med datum hittades i det inklistrade.';
+const STATUS_MISSING = 'Kolumnen Status saknades – kontrollera själv att ingen dag redan är fakturerad.';
 const needsTarget = (what) => `Välj kund och projekt för ${what}.`;
 
 /** Texten i rutan. Ligger kvar i modulen när sidan ritas om (t.ex. efter en ny inloggning) tills den importerats. */
@@ -103,7 +105,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
     clearError(pasteForm);
     const text = textarea.value;
     const parsed = parseInput(text);
-    if (!parsed.sections.some((s) => s.days.length > 0)) return void showError(pasteForm, NO_DAYS);
+    if (!parsed.sections.some((s) => s.days.length > 0)) return void showError(pasteForm, parsed.sheet ? NO_SHEET_ROWS : NO_DAYS);
     if (preview?.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS))) return;
     let next;
     setLocked(true);
@@ -161,12 +163,23 @@ export async function render(el, { api, setLeaveGuard, today }) {
     return t.choice === CHOICE_NONE || t.choice === CHOICE_NEW ? null : t.projectId;
   };
 
+  /**
+   * Kalkylarket har inget projekt per rad, så en dag räknas som redan inläst när kundens tid finns på datumet i något
+   * av kundens projekt (aktiva eller inte).
+   */
+  function customerProjectIds(p, projectId) {
+    const own = p.projects.find((x) => x.id === projectId);
+    return own ? p.projects.filter((x) => x.customer_id === own.customer_id).map((x) => x.id) : [projectId];
+  }
+
   function revalidate(p) {
     p.result = validateImport(p.parsed, {
       today,
       projectForSection: (s) => projectFor(p, s),
       newCustomerForSection: (s) => (p.targets[s].choice === CHOICE_NEW && p.targets[s].canCreate ? p.targets[s].name : null),
-      existsInDatabase: (date, projectId) => p.existing.has(`${date}|${projectId}`),
+      existsInDatabase: (date, projectId) => (p.parsed.sheet
+        ? customerProjectIds(p, projectId).some((id) => p.existing.has(`${date}|${id}`))
+        : p.existing.has(`${date}|${projectId}`)),
     });
   }
 
@@ -225,7 +238,8 @@ export async function render(el, { api, setLeaveGuard, today }) {
     const button = h('button', { type: 'button', class: 'zb-btn zb-btn--primary', onclick: onImport });
     const footer = h('section', { class: 'zb-card zb-import__footer', 'aria-label': 'Importera' },
       h('div', { class: 'zb-import__footline' }, summary, reason, button));
-    const fieldset = h('fieldset', { class: 'zb-import__preview' }, sections, footer);
+    const notice = p.parsed.missingStatus && h('p', { class: 'zb-import__notice', role: 'status' }, STATUS_MISSING);
+    const fieldset = h('fieldset', { class: 'zb-import__preview' }, notice, sections, footer);
     view = { fieldset, rows, summary, reason, button, footer };
     box.replaceChildren(fieldset);
     refresh();

@@ -57,4 +57,6 @@ Den nya rena tolkaren `parseSheetPaste` ger exakt samma `{sections}`-form som `p
   - Meddelande: "Raden har status Fakturerad i kalkylarket".
   - Det är en varning som är urkryssad som standard.
 - **Dubbletter och övriga kontroller** följer av `validateImport` som i dag: "Finns redan" och "Dubblett" är urkryssade, och helg, framtida datum och många timmar flaggas.
-- **Sidan.** Under rutan står en hjälprad: "Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar)."
+- **Upprepad inklistring.** Arket har inget projekt per rad. För kalkylark räknas en dag som "Finns redan" när det finns tid på datumet i något projekt hos kunden som sektionens valda projekt tillhör. Dagbokens kontroll (datum och projekt) är oförändrad.
+- **Saknad Status.** Saknas kolumnen Status i det inklistrade visas ett meddelande ovanför förhandsgranskningen: "Kolumnen Status saknades – kontrollera själv att ingen dag redan är fakturerad."
+- **Sidan.** Under rutan står en hjälprad: "Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar och Status)."

@@ -560,7 +560,7 @@ const SHEET = [
 test('kalkylark: inklistrade rader visas per kund och månad och sparas', async (t) => {
   const app = await open(t);
   const { page } = app;
-  await page.getByText('Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar).').waitFor();
+  await page.getByText('Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar och Status).').waitFor();
   await preview(app, SHEET);
   assert.equal(await section(page, EX_SECTION).locator('tbody tr').count(), 2);
   assert.equal(await section(page, KUND_SECTION).locator('tbody tr').count(), 1);
@@ -613,4 +613,68 @@ test('kalkylark: text som ändras efter förhandsgranskningen spärrar importen'
   await page.getByLabel('Klistra in dagboken').fill(`${SHEET}\n`);
   await page.getByText('Texten har ändrats. Klicka på Förhandsgranska igen.').waitFor();
   assert.equal(await importButton(page).isDisabled(), true);
+});
+
+test('kalkylark: samma text igen efter sparande ger Finns redan, även med annat projekt hos kunden', async (t) => {
+  const customers = [EXEMPEL];
+  const projects = [ALFA, EX_LOPANDE];
+  const entries = [];
+  const rpc = (req) => {
+    for (const sec of req.body.p_sections) {
+      let projectId = sec.project_id;
+      if (projectId === null) {
+        customers.push({ id: 4, name: sec.new_customer_name, is_active: true });
+        projects.push({ id: 21, customer_id: 4, name: 'Löpande', is_active: true });
+        projectId = 21;
+      }
+      for (const d of sec.days) entries.push({ date: d.date, project_id: projectId });
+    }
+    return null;
+  };
+  const sheet = [
+    'Datum\tKund\tTimmar\tAnteckningar\tStatus',
+    '2026-10-05\tExempelbolaget AB\t6,0\t- workshop om rutiner\t',
+    '2026-10-06\tExempelbolaget AB\t4\t- gick igenom specifikationen\t',
+    '2026-10-07\tKund AB\t7,5\t- genomgång av kravlista\t',
+  ].join('\n');
+  const app = await open(t, { customers, projects, entries, rpc });
+  const { page } = app;
+  await preview(app, sheet);
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Importerade 3 dagar (17,5 h).' }).waitFor();
+
+  await preview(app, sheet);
+  for (const date of ['2026-10-05', '2026-10-06', '2026-10-07']) {
+    await row(page, date).getByText('Finns redan').waitFor();
+    assert.equal(await tick(page, date).isChecked(), false, date);
+  }
+  // Kunden som skapades av första importen matchas nu på namn.
+  assert.equal(await section(page, 'Kund AB · oktober 2026').getByLabel('Kund').inputValue(), '4');
+
+  await section(page, 'Exempelbolaget AB · oktober 2026').getByLabel('Projekt').selectOption('19');
+  await row(page, '2026-10-05').getByText('Finns redan').waitFor();
+  assert.equal(await tick(page, '2026-10-05').isChecked(), false);
+  assert.equal(await tick(page, '2026-10-06').isChecked(), false);
+});
+
+test('kalkylark: saknad Status-kolumn visar ett meddelande, och med kolumnen gör det inte det', async (t) => {
+  const NOTICE = 'Kolumnen Status saknades – kontrollera själv att ingen dag redan är fakturerad.';
+  const app = await open(t);
+  const { page } = app;
+  await preview(app, 'Datum\tKund\tTimmar\tAnteckningar\n2026-10-05\tExempelbolaget AB\t6\t- a');
+  await page.getByText(NOTICE).waitFor();
+  await preview(app, '2026-10-05\tExempelbolaget AB\t6\t- a');
+  await page.getByText(NOTICE).waitFor();
+  await preview(app, SHEET);
+  assert.equal(await page.getByText(NOTICE).count(), 0);
+  await preview(app, '2026-10-05\tExempelbolaget AB\t6\t- a\t');
+  assert.equal(await page.getByText(NOTICE).count(), 0);
+});
+
+test('kalkylark: bara rubrikrad ger ett eget felmeddelande', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await page.getByLabel('Klistra in dagboken').fill('Datum\tKund\tTimmar\tAnteckningar');
+  await page.getByRole('button', { name: 'Förhandsgranska' }).click();
+  await page.getByText('Inga rader med datum hittades i det inklistrade.').waitFor();
 });

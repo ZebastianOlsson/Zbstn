@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLAG } from '../../js/core/diary.js';
+import { parseDiary } from '../../js/core/diary.js';
 import { parseTsv, looksLikeSheetPaste, parseSheetPaste } from '../../js/core/sheetPaste.js';
 
 const HEADER = 'Kund\tDatum\tMånad\tTimmar\tBelopp exkl. moms (kr)\tAnteckningar';
@@ -160,4 +161,41 @@ test('rader med färre celler än kolumnerna kraschar inte', () => {
   const [day] = only('Datum\tKund\tTimmar\tAnteckningar\n2026-09-01');
   assert.deepEqual(day.parseFlags, [FLAG.MISSING_HOURS]);
   assert.deepEqual(day.notes, []);
+});
+
+test('parseTsv: cell som bara är ett citattecken', () => {
+  assert.deepEqual(parseTsv('a\t""""\tb'), [['a', '"', 'b']]);
+});
+
+test('samma kund i samma månad olika år ger två sektioner', () => {
+  const text = [
+    rowOf('2025-10-01', 'Kund AB', '4'),
+    rowOf('2026-10-01', 'Kund AB', '4'),
+    rowOf('2026-10-02', 'Kund AB', '4'),
+  ].join('\n');
+  const { sections } = parseSheetPaste(text);
+  assert.deepEqual(sections.map((s) => [s.customerName, s.month, s.days.map((d) => d.date)]),
+    [['Kund AB', 10, ['2025-10-01']], ['Kund AB', 10, ['2026-10-01', '2026-10-02']]]);
+});
+
+test('dagbok med tomma celler efter datumet tolkas fortfarande som dagbok', () => {
+  const text = '2026-09-01\t\t\n4h\n- a';
+  assert.equal(looksLikeSheetPaste(text), false);
+  const [day] = parseDiary(text).sections[0].days;
+  assert.equal(day.minutes, 240);
+  assert.deepEqual(day.notes, [{ level: 0, text: 'a' }]);
+});
+
+test('markering som börjar med en rad med bara formelkolumner känns igen', () => {
+  const text = ['\t\t\t\t\t0,00 kr', rowOf('2026-09-01', 'Kund AB', '4', '- a', '', '36')].join('\n');
+  assert.equal(looksLikeSheetPaste(text), true);
+  const { sections } = parseSheetPaste(text);
+  assert.deepEqual(sections.map((s) => [s.customerName, s.days[0].lineNumber]), [['Kund AB', 2]]);
+});
+
+test('missingStatus: rubrik utan Status, rader som inte når kolumn E, och med Status', () => {
+  assert.equal(parseSheetPaste('Datum\tKund\tTimmar\n2026-09-01\tKund AB\t4').missingStatus, true);
+  assert.equal(parseSheetPaste('2026-09-01\tKund AB\t4\t- a').missingStatus, true);
+  assert.equal(parseSheetPaste('2026-09-01\tKund AB\t4\t- a\t').missingStatus, false);
+  assert.equal(parseSheetPaste('Datum\tKund\tTimmar\tStatus\n2026-09-01\tKund AB\t4\t').missingStatus, false);
 });
