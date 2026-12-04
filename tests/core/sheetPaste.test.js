@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FLAG } from '../../js/core/diary.js';
+import { parseTsv, looksLikeSheetPaste, parseSheetPaste } from '../../js/core/sheetPaste.js';
+
+const HEADER = 'Kund\tDatum\tMånad\tTimmar\tBelopp exkl. moms (kr)\tAnteckningar';
+const rowOf = (...cells) => cells.join('\t');
+const only = (text) => parseSheetPaste(text).sections.flatMap((s) => s.days);
+
+test('parseTsv: citerad cell med radbrytning, tabb och dubblerat citattecken', () => {
+  assert.deepEqual(parseTsv('a\t"rad 1\nrad 2\t""x"""\r\nb\tc'), [['a', 'rad 1\nrad 2\t"x"'], ['b', 'c']]);
+});
+
+test('parseTsv: radslut, BOM, avslutande radbrytning och citattecken mitt i en cell', () => {
+  assert.deepEqual(parseTsv('﻿a\tb\rc\td\n'), [['a', 'b'], ['c', 'd']]);
+  assert.deepEqual(parseTsv('a\t5" skärm\tc'), [['a', '5" skärm', 'c']]);
+  assert.deepEqual(parseTsv(''), []);
+});
+
+test('parseTsv: citat som aldrig avslutas ger resten av texten som en cell', () => {
+  assert.deepEqual(parseTsv('a\t"rad 1\nrad 2\tc'), [['a', 'rad 1\nrad 2\tc']]);
+});
+
+test('looksLikeSheetPaste känner igen rubrikrad och datumrad, inte dagbok', () => {
+  assert.equal(looksLikeSheetPaste('Datum\tKund\tTimmar'), true);
+  assert.equal(looksLikeSheetPaste('2026-09-01\tKund AB\t4,0'), true);
+  assert.equal(looksLikeSheetPaste('Kund AB Dagbok september\n2026-09-01\n4h\n- a'), false);
+  assert.equal(looksLikeSheetPaste('2026-09-01\t4h'), false);
+  assert.equal(looksLikeSheetPaste(''), false);
+});
+
+test('rubrikrad utan Datum eller Timmar är fortfarande en inklistring och ger felflaggor', () => {
+  const text = 'Kund\tAnteckningar\tStatus\nKund AB\t- a\t';
+  assert.equal(looksLikeSheetPaste(text), true);
+  const [day] = only(text);
+  assert.deepEqual(day.parseFlags, [FLAG.INVALID_DATE, FLAG.MISSING_HOURS]);
+  assert.equal(day.lineNumber, 2);
+});
+
+test('rubrikrad med Kund först känns igen; tabb på första dagboksraden utan rubriknamn gör det inte', () => {
+  assert.equal(looksLikeSheetPaste('Kund\tDatum\tTimmar'), true);
+  assert.equal(looksLikeSheetPaste('Kund AB\tDagbok\toktober\n2026-10-01\n4h\n- a'), false);
+});
+
+test('rubrikrad i valfri ordning och extra kolumner ignoreras', () => {
+  const text = [HEADER, rowOf('Kund AB', '2026-09-01', 'september', '4,0', '4000', '- gick igenom specifikationen')].join('\n');
+  const { sections } = parseSheetPaste(text);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].customerName, 'Kund AB');
+  assert.equal(sections[0].month, 9);
+  assert.equal(sections[0].status, 'none');
+  assert.deepEqual(sections[0].lineIssues, []);
+  const [day] = sections[0].days;
+  assert.equal(day.date, '2026-09-01');
+  assert.equal(day.dateText, '2026-09-01');
+  assert.equal(day.hoursText, '4,0');
+  assert.equal(day.minutes, 240);
+  assert.deepEqual(day.notes, [{ level: 0, text: 'gick igenom specifikationen' }]);
+  assert.deepEqual(day.parseFlags, []);
+});
+
+test('rubriker matchas utan hänsyn till skiftläge och blanksteg', () => {
+  const text = ' TIMMAR \t datum\tKUND\n7,5\t2026-09-02\tKund AB';
+  const [day] = only(text);
+  assert.equal(day.minutes, 450);
+  assert.equal(day.date, '2026-09-02');
+});
+
+test('utan rubrikrad gäller A–E', () => {
+  const text = rowOf('2026-09-01', ' Kund AB ', '7,5', '"- ett\n- två"', 'Fakturerad');
+  const { sections } = parseSheetPaste(text);
+  assert.equal(sections[0].customerName, 'Kund AB');
+  const [day] = sections[0].days;
+  assert.equal(day.minutes, 450);
+  assert.deepEqual(day.notes.map((n) => n.text), ['ett', 'två']);
+  assert.deepEqual(day.parseFlags, [FLAG.SHEET_SAYS_INVOICED]);
+});
+
+test('grupperar per kund och månad i ordning efter första förekomst', () => {
+  const text = [
+    rowOf('2026-09-01', 'Kund AB', '4'),
+    rowOf('2026-09-02', 'Exempelkund AB', '4'),
+    rowOf('2026-10-01', 'Kund AB', '4'),
+    rowOf('2026-09-03', 'Kund AB', '4'),
+  ].join('\n');
+  const { sections } = parseSheetPaste(text);
+  assert.deepEqual(sections.map((s) => [s.customerName, s.month, s.days.length]),
+    [['Kund AB', 9, 2], ['Exempelkund AB', 9, 1], ['Kund AB', 10, 1]]);
+  assert.deepEqual(sections.map((s) => s.lineNumber), [1, 2, 3]);
+});
+
+test('timmar 4,0 blir 240 minuter; tom timcell ger MISSING_HOURS', () => {
+  const text = [
+    rowOf('2026-09-01', 'Kund AB', '4,0'),
+    rowOf('2026-09-02', 'Kund AB', ''),
+    rowOf('2026-09-03', 'Kund AB', 'abc'),
+    rowOf('2026-09-04', 'Kund AB', '4.5'),
+  ].join('\n');
+  const days = only(text);
+  assert.equal(days[0].minutes, 240);
+  assert.equal(days[1].minutes, null);
+  assert.deepEqual(days[1].parseFlags, [FLAG.MISSING_HOURS]);
+  assert.deepEqual(days[2].parseFlags, [FLAG.INVALID_HOURS]);
+  assert.equal(days[3].minutes, 270);
+});
+
+test('anteckningar blir punkter med nivåer, som i dagboken', () => {
+  const text = `2026-09-01\tKund AB\t4\t"- a\n  - b\nfortsättning"`;
+  const [day] = only(text);
+  assert.deepEqual(day.notes, [{ level: 0, text: 'a' }, { level: 1, text: 'b fortsättning' }]);
+  assert.deepEqual(day.parseFlags, [FLAG.CONTINUATION_LINE]);
+});
+
+test('anteckning utan punkttecken blir en punkt', () => {
+  const [day] = only('2026-09-01\tKund AB\t4\tgick igenom specifikationen');
+  assert.deepEqual(day.notes, [{ level: 0, text: 'gick igenom specifikationen' }]);
+  assert.deepEqual(day.parseFlags, [FLAG.NO_BULLET_MARKER]);
+});
+
+test('rad med Status Fakturerad får SHEET_SAYS_INVOICED', () => {
+  const text = [
+    'Datum\tKund\tTimmar\tAnteckningar\tStatus',
+    rowOf('2026-09-01', 'Kund AB', '4', '- a', '  fakturerad '),
+    rowOf('2026-09-02', 'Kund AB', '4', '- b', 'Ej fakturerad'),
+    rowOf('2026-09-03', 'Kund AB', '4', '- c', ''),
+  ].join('\r\n');
+  const days = only(text);
+  assert.deepEqual(days.map((d) => d.parseFlags.includes(FLAG.SHEET_SAYS_INVOICED)), [true, false, false]);
+  assert.deepEqual(days.map((d) => d.lineNumber), [2, 3, 4]);
+});
+
+test('helt tomma rader hoppas över även om formelkolumner har värden', () => {
+  const text = [
+    'Datum\tKund\tTimmar\tAnteckningar\tVecka',
+    rowOf('2026-09-01', 'Kund AB', '4', '- a', '36'),
+    rowOf('', '', '', '', '36'),
+    '',
+    rowOf('2026-09-02', 'Kund AB', '4', '- b', '36'),
+  ].join('\n');
+  const days = only(text);
+  assert.equal(days.length, 2);
+  assert.deepEqual(days.map((d) => d.lineNumber), [2, 5]);
+});
+
+test('ogiltigt datum ger egen sektion med month null och INVALID_DATE', () => {
+  const text = [rowOf('2026-09-01', 'Kund AB', '4'), rowOf('2026-13-45', 'Kund AB', '4'), rowOf('', 'Kund AB', '4')].join('\n');
+  const { sections } = parseSheetPaste(text);
+  assert.deepEqual(sections.map((s) => [s.customerName, s.month, s.days.length]), [['Kund AB', 9, 1], ['Kund AB', null, 2]]);
+  assert.deepEqual(sections[1].days[0].parseFlags, [FLAG.INVALID_DATE]);
+  assert.equal(sections[1].days[0].date, null);
+  assert.equal(sections[1].days[0].dateText, '2026-13-45');
+});
+
+test('tom kundcell ger customerName null', () => {
+  const [section] = parseSheetPaste(rowOf('2026-09-01', '  ', '4')).sections;
+  assert.equal(section.customerName, null);
+});
+
+test('rader med färre celler än kolumnerna kraschar inte', () => {
+  const [day] = only('Datum\tKund\tTimmar\tAnteckningar\n2026-09-01');
+  assert.deepEqual(day.parseFlags, [FLAG.MISSING_HOURS]);
+  assert.deepEqual(day.notes, []);
+});

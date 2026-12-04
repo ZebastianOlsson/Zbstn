@@ -33,9 +33,10 @@ test('allvar och förval per flagga är fastlagda', () => {
   assert.deepEqual(ALL.filter((f) => flagSeverity(f) === 'error'), [FLAG.INVALID_DATE, FLAG.MISSING_HOURS, FLAG.INVALID_HOURS]);
   assert.deepEqual(ALL.filter((f) => flagSeverity(f) === 'info'),
     [FLAG.WEEKEND, FLAG.CONTINUATION_LINE, FLAG.NO_BULLET_MARKER, FLAG.HOURS_ON_DATE_LINE]);
-  assert.equal(ALL.filter((f) => flagSeverity(f) === 'warning').length, 12);
+  assert.equal(ALL.filter((f) => flagSeverity(f) === 'warning').length, 13);
   assert.deepEqual(ALL.filter(excludesByDefault),
-    [FLAG.INVALID_DATE, FLAG.MISSING_HOURS, FLAG.INVALID_HOURS, FLAG.DUPLICATE_IN_PASTE, FLAG.ALREADY_IN_DATABASE]);
+    [FLAG.INVALID_DATE, FLAG.MISSING_HOURS, FLAG.INVALID_HOURS, FLAG.DUPLICATE_IN_PASTE, FLAG.ALREADY_IN_DATABASE,
+      FLAG.SHEET_SAYS_INVOICED]);
 });
 
 test('nya flaggor har de avtalade svenska texterna', () => {
@@ -48,7 +49,7 @@ test('nya flaggor har de avtalade svenska texterna', () => {
 });
 
 test('varje flagga har svensk text och kort etikett', () => {
-  assert.equal(ALL.length, 19);
+  assert.equal(ALL.length, 20);
   for (const f of ALL) {
     assert.ok(flagMessage(f).trim() !== '' && flagMessage(f) !== f);
     assert.ok(flagLabel(f).trim() !== '' && flagLabel(f) !== f);
@@ -318,4 +319,11 @@ test('förvalt projekt föredrar Löpande, sedan första', () => {
   assert.equal(defaultProjectId([{ id: 1, name: 'Annat' }, { id: 2, name: 'Tredje' }], 'Löpande'), 1);
   assert.equal(defaultProjectId([{ id: 1, name: 'LÖPANDE' }], 'Löpande'), 1);
   assert.equal(defaultProjectId([], 'Löpande'), null);
+});
+
+test('SHEET_SAYS_INVOICED är en varning som är urkryssad som standard', () => {
+  assert.equal(flagSeverity(FLAG.SHEET_SAYS_INVOICED), 'warning');
+  assert.equal(excludesByDefault(FLAG.SHEET_SAYS_INVOICED), true);
+  assert.equal(flagLabel(FLAG.SHEET_SAYS_INVOICED), 'Fakturerad i arket');
+  assert.equal(flagMessage(FLAG.SHEET_SAYS_INVOICED), 'Raden har status Fakturerad i kalkylarket');
 });

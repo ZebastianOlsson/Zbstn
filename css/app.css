@@ -356,6 +356,7 @@ a { color: var(--zb-green); }
 .zb-import { display: grid; gap: 1.5rem; max-width: 1100px; }
 .zb-import__paste { padding: 1.25rem; }
 .zb-import__paste textarea { min-height: 14rem; font-size: var(--zb-size-small); }
+.zb-import__hint { margin: 0; color: var(--zb-text-muted); }
 
 .zb-import__done {
   margin: 0;

@@ -547,3 +547,70 @@ test('förvald rad som får fel spärrar, och rättad tas den med igen', async (
   await page.getByRole('status').filter({ hasText: 'Importerade 4 dagar (20 h).' }).waitFor();
   assert.deepEqual(rpcCalls(app)[0].body.p_sections[0].days[2], { date: '2026-11-14', minutes: 180, notes: '- läste dokumentation' });
 });
+
+// Påhittade rader som kopierats från kalkylarket. Exempelbolaget AB finns, Kund AB finns inte.
+const SHEET = [
+  'Datum\tKund\tMånad\tTimmar\tAnteckningar\tStatus',
+  '2026-10-05\tExempelbolaget AB\toktober\t6,0\t- workshop om rutiner\t',
+  '2026-10-06\tExempelbolaget AB\toktober\t4\t"- gick igenom specifikationen\n  - underpunkt"\tFakturerad',
+  '2026-11-02\tKund AB\tnovember\t7,5\t- genomgång av kravlista\t',
+  '\t\t\t\t\t36',
+].join('\n');
+
+test('kalkylark: inklistrade rader visas per kund och månad och sparas', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await page.getByText('Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar).').waitFor();
+  await preview(app, SHEET);
+  assert.equal(await section(page, EX_SECTION).locator('tbody tr').count(), 2);
+  assert.equal(await section(page, KUND_SECTION).locator('tbody tr').count(), 1);
+  assert.equal(await row(page, '2026-11-02').getByLabel('Timmar').inputValue(), '7,5');
+  assert.equal(await row(page, '2026-10-06').locator('ul ul li').innerText(), 'underpunkt');
+  assert.equal(await section(page, EX_SECTION).getByLabel('Projekt').inputValue(), '20');
+
+  await tick(page, '2026-10-06').check();
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Importerade 3 dagar (17,5 h).' }).waitFor();
+  const [call, ...rest] = rpcCalls(app);
+  assert.deepEqual(rest, []);
+  assert.equal(call.body.p_source_text, SHEET);
+  assert.deepEqual(call.body.p_sections, [
+    {
+      project_id: 20,
+      new_customer_name: null,
+      days: [
+        { date: '2026-10-05', minutes: 360, notes: '- workshop om rutiner' },
+        { date: '2026-10-06', minutes: 240, notes: '- gick igenom specifikationen\n  - underpunkt' },
+      ],
+    },
+    { project_id: null, new_customer_name: 'Kund AB', days: [{ date: '2026-11-02', minutes: 450, notes: '- genomgång av kravlista' }] },
+  ]);
+});
+
+test('kalkylark: dag som redan finns är urkryssad och märkt Finns redan', async (t) => {
+  const app = await open(t, { entries: [{ date: '2026-10-05', project_id: 20 }] });
+  const { page } = app;
+  await preview(app, SHEET);
+  assert.equal(await tick(page, '2026-10-05').isChecked(), false);
+  await row(page, '2026-10-05').getByText('Finns redan').waitFor();
+});
+
+test('kalkylark: rad med status Fakturerad är urkryssad och märkt Fakturerad i arket', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await preview(app, SHEET);
+  const chip = row(page, '2026-10-06').getByText('Fakturerad i arket');
+  assert.equal(await chip.getAttribute('title'), 'Raden har status Fakturerad i kalkylarket');
+  assert.match(await chip.getAttribute('class'), /zb-flag--warning/);
+  assert.equal(await tick(page, '2026-10-06').isChecked(), false);
+  assert.equal(await tick(page, '2026-10-05').isChecked(), true);
+});
+
+test('kalkylark: text som ändras efter förhandsgranskningen spärrar importen', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await preview(app, SHEET);
+  await page.getByLabel('Klistra in dagboken').fill(`${SHEET}\n`);
+  await page.getByText('Texten har ändrats. Klicka på Förhandsgranska igen.').waitFor();
+  assert.equal(await importButton(page).isDisabled(), true);
+});

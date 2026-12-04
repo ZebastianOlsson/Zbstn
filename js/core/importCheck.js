@@ -26,6 +26,7 @@ const TEXTS = Object.freeze({
   [FLAG.HEADER_SAYS_INVOICED]: ['Rubriken säger fakturerad', 'Rubriken anger att månaden redan är fakturerad'],
   [FLAG.DATE_LINE_HAS_TEXT]: ['Text efter datum', 'Datumraden har extra text som inte lästes in'],
   [FLAG.LOOKS_LIKE_DATE_OR_HOURS]: ['Kontrollera rad', 'En rad i anteckningarna ser ut som ett datum eller timmar – kontrollera'],
+  [FLAG.SHEET_SAYS_INVOICED]: ['Fakturerad i arket', 'Raden har status Fakturerad i kalkylarket'],
   [FLAG.WEEKEND]: ['Helg', 'Datumet är en helg'],
   [FLAG.CONTINUATION_LINE]: ['Fortsättningsrad', 'Rad utan punkttecken har lagts till föregående punkt'],
   [FLAG.NO_BULLET_MARKER]: ['Utan punkttecken', 'Rad utan punkttecken har gjorts om till punkt'],
@@ -45,7 +46,8 @@ export function flagSeverity(flag) {
 }
 
 export function excludesByDefault(flag) {
-  return flagSeverity(flag) === 'error' || flag === FLAG.DUPLICATE_IN_PASTE || flag === FLAG.ALREADY_IN_DATABASE;
+  return flagSeverity(flag) === 'error' || flag === FLAG.DUPLICATE_IN_PASTE || flag === FLAG.ALREADY_IN_DATABASE
+    || flag === FLAG.SHEET_SAYS_INVOICED;
 }
 
 export const flagLabel = (flag) => textsOf(flag)[0];

@@ -10,6 +10,7 @@ import {
 } from '../core/importCheck.js';
 import { serializeNotes } from '../core/notes.js';
 import { monthName } from '../core/format.js';
+import { looksLikeSheetPaste, parseSheetPaste } from '../core/sheetPaste.js';
 
 const DEFAULT_PROJECT = 'Löpande';
 const NO_DAYS = 'Hittade inga dagar att importera. Varje dag ska börja med ett datum, t.ex. 2026-10-01.';
@@ -19,12 +20,16 @@ const NOTHING_CHOSEN = 'Kryssa i minst en dag.';
 const FOUND_EXISTING = 'Det finns redan tid för några av datumen. Kontrollera raderna och importera igen.';
 const DISCARD_QUESTION = 'Du har ändrat i förhandsgranskningen. Läser du in texten på nytt försvinner ändringarna.';
 const DISCARD_OPTIONS = { confirmText: 'Läs in på nytt', cancelText: 'Behåll ändringarna' };
+const SHEET_HINT = 'Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar).';
 const needsTarget = (what) => `Välj kund och projekt för ${what}.`;
 
 /** Texten i rutan. Ligger kvar i modulen när sidan ritas om (t.ex. efter en ny inloggning) tills den importerats. */
 const draft = { text: '' };
 
 let nextId = 0;
+
+/** Kalkylarksrader eller dagbok. Den enda platsen som väljer tolkare. */
+const parseInput = (text) => (looksLikeSheetPaste(text) ? parseSheetPaste(text) : parseDiary(text));
 
 function field(label, input) {
   const id = `import-${nextId++}`;
@@ -85,6 +90,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
   const previewButton = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Förhandsgranska');
   const pasteForm = h('form', { class: 'zb-form zb-card zb-import__paste', 'aria-label': 'Klistra in', onsubmit: onPreview },
     field('Klistra in dagboken', textarea),
+    h('p', { class: 'zb-small zb-import__hint' }, SHEET_HINT),
     h('div', { class: 'zb-form__actions' }, previewButton));
   const done = h('p', { class: 'zb-import__done', role: 'status', hidden: true });
   const box = h('div', { class: 'zb-import__previewbox' });
@@ -96,7 +102,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
     if (previewButton.disabled || previewButton.hasAttribute('aria-busy')) return;
     clearError(pasteForm);
     const text = textarea.value;
-    const parsed = parseDiary(text);
+    const parsed = parseInput(text);
     if (!parsed.sections.some((s) => s.days.length > 0)) return void showError(pasteForm, NO_DAYS);
     if (preview?.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS))) return;
     let next;

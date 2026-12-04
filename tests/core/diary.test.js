@@ -274,6 +274,6 @@ test('punkt med datum eller timmar är en vanlig anteckning', () => {
 
 test('FLAG är fryst och har snake_case-värden för alla flaggor', () => {
   assert.ok(Object.isFrozen(FLAG));
-  assert.equal(Object.keys(FLAG).length, 19);
+  assert.equal(Object.keys(FLAG).length, 20);
   for (const [k, v] of Object.entries(FLAG)) assert.equal(v, k.toLowerCase());
 });

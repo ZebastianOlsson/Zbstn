@@ -28,6 +28,7 @@ export const FLAG = Object.freeze({
   HEADER_SAYS_INVOICED: 'header_says_invoiced',
   DATE_LINE_HAS_TEXT: 'date_line_has_text',
   LOOKS_LIKE_DATE_OR_HOURS: 'looks_like_date_or_hours',
+  SHEET_SAYS_INVOICED: 'sheet_says_invoiced',
   // Info
   WEEKEND: 'weekend',
   CONTINUATION_LINE: 'continuation_line',
@@ -80,7 +81,7 @@ export function withHoursText(day, text) {
   };
 }
 
-function newDayBuilder(lineNumber, dateText) {
+export function newDayBuilder(lineNumber, dateText) {
   return { lineNumber, dateText, hoursText: null, awaitingHours: true, notes: [], flags: [], indent: createIndentTracker() };
 }
 
@@ -88,7 +89,7 @@ function flag(builder, f) {
   if (!builder.flags.includes(f)) builder.flags.push(f);
 }
 
-function buildDay(b) {
+export function buildDay(b) {
   const date = parseIsoDate(b.dateText);
   if (date === null) flag(b, FLAG.INVALID_DATE);
   let minutes = null;
@@ -107,6 +108,30 @@ function buildDay(b) {
     notes: b.notes,
     parseFlags: b.flags,
   };
+}
+
+/**
+ * Lägger en rad (utan avslutande blanksteg, inte tom) till dagens anteckningar. Gemensam för dagboken och
+ * kalkylarksinklistringen: punkttecken, indrag, fortsättningsrad och rad utan punkttecken.
+ */
+export function addNoteLine(day, line) {
+  const bullet = BULLET.exec(line);
+  if (bullet) {
+    const level = day.indent.next(measureIndent(line));
+    day.notes.push({ level, text: bullet.groups.text.trim() });
+    return;
+  }
+  const plain = line.trim();
+  if (day.notes.length > 0) {
+    const last = day.notes[day.notes.length - 1];
+    day.notes[day.notes.length - 1] = { ...last, text: `${last.text} ${plain}` };
+    flag(day, FLAG.CONTINUATION_LINE);
+  } else {
+    day.notes.push({ level: 0, text: plain });
+    flag(day, FLAG.NO_BULLET_MARKER);
+  }
+  // En dag eller timmar som hamnat i anteckningarna ska inte försvinna obemärkt.
+  if (DATE_ANYWHERE.test(plain) || isHoursToken(plain)) flag(day, FLAG.LOOKS_LIKE_DATE_OR_HOURS);
 }
 
 function newSection(lineNumber, customerName, month, status) {
@@ -185,22 +210,7 @@ export function parseDiary(text) {
       }
     }
 
-    if (bullet) {
-      const level = day.indent.next(measureIndent(line));
-      day.notes.push({ level, text: bullet.groups.text.trim() });
-    } else {
-      const plain = line.trim();
-      if (day.notes.length > 0) {
-        const last = day.notes[day.notes.length - 1];
-        day.notes[day.notes.length - 1] = { ...last, text: `${last.text} ${plain}` };
-        flag(day, FLAG.CONTINUATION_LINE);
-      } else {
-        day.notes.push({ level: 0, text: plain });
-        flag(day, FLAG.NO_BULLET_MARKER);
-      }
-      // En dag eller timmar som hamnat i anteckningarna ska inte försvinna obemärkt.
-      if (DATE_ANYWHERE.test(plain) || isHoursToken(plain)) flag(day, FLAG.LOOKS_LIKE_DATE_OR_HOURS);
-    }
+    addNoteLine(day, line);
   }
 
   closeDay();
