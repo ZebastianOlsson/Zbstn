@@ -125,9 +125,10 @@ test('översikt: kortens siffror från påhittad tid och fakturor', async (t) =>
     ['december 2026', 'Exempelbolaget AB', '5 h', '6 000,00 kr', 'Visa tid Fakturera'],
     ['december 2026', 'Kund AB', '7,5 h', '7 500,00 kr', 'Visa tid Fakturera'],
   ]);
+  assert.deepEqual(await cells(page.locator('.zb-dash__customers thead tr')), [['Kund', 'Denna månad', 'Ofakturerat', 'Obetalt']]);
   assert.deepEqual(await cells(page.locator('.zb-dash__customers tbody tr')), [
-    ['Exempelbolaget AB', '5 h', '9 h', '6 000,00 kr', '2 000,00 kr'],
-    ['Kund AB', '7,5 h', '24,5 h', '11 500,00 kr', '6 000,00 kr'],
+    ['Exempelbolaget AB', '5 h', '6 000,00 kr', '2 000,00 kr'],
+    ['Kund AB', '7,5 h', '11 500,00 kr', '6 000,00 kr'],
   ]);
   assert.deepEqual(app.errors, []);
 });
@@ -140,6 +141,9 @@ test('översikt: varje kort och tabellrad länkar rätt', async (t) => {
   const main = (title) => card(page, title).locator('.zb-dash__cardlink');
   assert.equal(await href(main('Denna vecka')), '#/tid?m=2026-12');
   assert.equal(await href(main('Denna månad')), '#/tid?m=2026-12');
+  // Jämförelserna har egna länkar: vecka 48 (torsdag 2026-11-26) och november.
+  assert.equal(await href(card(page, 'Denna vecka').getByRole('link', { name: 'förra veckan: 14 h' })), '#/tid?m=2026-11');
+  assert.equal(await href(card(page, 'Denna månad').getByRole('link', { name: 'förra månaden: 15 h' })), '#/tid?m=2026-11');
   assert.equal(await href(main('Ofakturerat')), '#att-fakturera');
   assert.equal(await href(card(page, 'Ofakturerat').getByRole('link', { name: 'I utkast: 4 h' })), '#/fakturor?status=draft');
   assert.equal(await href(main('Obetalt')), '#/fakturor?status=unpaid');
@@ -155,8 +159,14 @@ test('översikt: varje kort och tabellrad länkar rätt', async (t) => {
   ]);
   assert.equal(await rows.first().getByRole('link', { name: /^Visa tid/ }).getAttribute('aria-label'), 'Visa tid för Kund AB, november 2026 (ofakturerad)');
   assert.equal(await rows.first().getByRole('link', { name: /^Fakturera/ }).getAttribute('aria-label'), 'Fakturera Kund AB, november 2026');
-  const customerLinks = await page.locator('.zb-dash__customers tbody a').evaluateAll((as) => as.map((a) => [a.textContent, a.getAttribute('href')]));
-  assert.deepEqual(customerLinks, [['Exempelbolaget AB', '#/tid?m=2026-12&kund=2'], ['Kund AB', '#/tid?m=2026-12&kund=1']]);
+  const customerLinks = await page.locator('.zb-dash__customers tbody tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('a')]
+    .map((a) => [a.textContent.replace(/\s+/g, ' '), a.getAttribute('href')])));
+  assert.deepEqual(customerLinks, [
+    [['Exempelbolaget AB', '#/tid?m=2026-12&kund=2'], ['5 h', '#/tid?m=2026-12&kund=2'],
+      ['6 000,00 kr', '#att-fakturera'], ['2 000,00 kr', '#/fakturor?status=unpaid&kund=2']],
+    [['Kund AB', '#/tid?m=2026-12&kund=1'], ['7,5 h', '#/tid?m=2026-12&kund=1'],
+      ['11 500,00 kr', '#att-fakturera'], ['6 000,00 kr', '#/fakturor?status=unpaid&kund=1']],
+  ]);
 
   // Ankaret till Att fakturera stannar på Översikt och flyttar fokus till tabellen.
   await main('Ofakturerat').click();
@@ -168,6 +178,74 @@ test('översikt: varje kort och tabellrad länkar rätt', async (t) => {
   await main('Betalt i år').click();
   await page.locator('.zb-invoices[data-state="ready"][data-paid="2026"]').waitFor();
   assert.equal(text(await page.locator('.zb-invoices__paidline').innerText()), 'Betalt och återbetalt 2026: 4 500,00 kr');
+  assert.deepEqual(app.errors, []);
+});
+
+/** Öre ur en text som '6 000,00 kr'. */
+const ore = (kronor) => Number(kronor.replace(/[^0-9-]/g, ''));
+
+test('översikt: Obetalt per kund, förra månaden, förra veckan och Visa tid visar de poster som siffran räknats ur', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await ready(page);
+  const customerRow = (name) => page.locator('.zb-dash__customers tbody tr', { has: page.getByRole('link', { name, exact: true }) });
+
+  // Obetalt per kund: Fakturor visar exakt de obetalda fakturor vars summa är cellen.
+  for (const [name, id] of [['Kund AB', 1], ['Exempelbolaget AB', 2]]) {
+    await page.evaluate(() => { location.hash = '#/'; });
+    await ready(page);
+    const cell = customerRow(name).locator('td').nth(2);
+    const amount = text(await cell.innerText());
+    await cell.getByRole('link').click();
+    await page.locator(`.zb-invoices[data-state="ready"][data-filter="unpaid|${id}"]`).waitFor();
+    const rows = await cells(page.locator('.zb-invoices__table tbody tr'));
+    assert.ok(rows.length > 0, name);
+    assert.ok(rows.every((r) => r[1] === name), name);
+    assert.equal(rows.reduce((sum, r) => sum + ore(r[5]), 0), ore(amount), name);
+  }
+  assert.deepEqual((await cells(page.locator('.zb-invoices__table tbody tr'))).map((r) => [r[0], r[5], r[6]]), [['102', '2 000,00 kr', 'Utfärdad']]);
+
+  // Förra månaden: Tid för november visar samma summa.
+  await page.evaluate(() => { location.hash = '#/'; });
+  await ready(page);
+  await card(page, 'Denna månad').getByRole('link', { name: 'förra månaden: 15 h' }).click();
+  await page.locator('.zb-time__summary', { hasText: /^15 h · 4 dagar/ }).waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/tid?m=2026-11');
+  // Förra veckan (vecka 48) syns på samma sida med samma summa.
+  await page.evaluate(() => { location.hash = '#/'; });
+  await ready(page);
+  await card(page, 'Denna vecka').getByRole('link', { name: 'förra veckan: 14 h' }).click();
+  const week48 = page.locator('.zb-time__week[aria-label="V. 48"] .zb-time__weeksum');
+  await week48.waitFor();
+  assert.equal(await week48.innerText(), '14 h');
+
+  // Visa tid: Tid för kunden och månaden, bara ofakturerat, med radens timmar.
+  await page.evaluate(() => { location.hash = '#/'; });
+  await ready(page);
+  await page.locator('#att-fakturera tbody tr').first().getByRole('link', { name: /^Visa tid/ }).click();
+  await page.locator('.zb-time__summary', { hasText: /^3 h · 2 dagar/ }).waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/tid?m=2026-11&kund=1&status=ofakturerad');
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: 00:30 svensk tid den 1:a räknar vecka och månad på det svenska datumet', async (t) => {
+  // Måndag 2026-06-01 00:30 i Stockholm är söndag 2026-05-31 22:30 UTC: en annan dag, vecka och månad.
+  const fake = fakeDb({ entries: [entry(1, '2026-05-31', 120, 10), entry(2, '2026-06-01', 300, 10)], invoices: [] });
+  const app = await openApp({ hash: '#/', now: '2026-05-31T22:30:00Z', routes: fake.routes });
+  t.after(app.close);
+  const { page } = app;
+  await ready(page);
+  assert.equal(await cardText(page, 'Denna vecka'), 'DENNA VECKA 5 h förra veckan: 2 h');
+  assert.equal(await cardText(page, 'Denna månad'), 'DENNA MÅNAD 5 h förra månaden: 2 h');
+  const main = (title) => card(page, title).locator('.zb-dash__cardlink');
+  assert.equal(await main('Denna vecka').getAttribute('href'), '#/tid?m=2026-06');
+  assert.equal(await main('Denna månad').getAttribute('href'), '#/tid?m=2026-06');
+  assert.equal(await card(page, 'Denna månad').getByRole('link', { name: 'förra månaden: 2 h' }).getAttribute('href'), '#/tid?m=2026-05');
+  assert.equal(await card(page, 'Denna vecka').getByRole('link', { name: 'förra veckan: 2 h' }).getAttribute('href'), '#/tid?m=2026-05');
+  const weeks = await page.getByRole('figure', { name: 'Timmar per vecka' }).locator('a.zb-chart__bar').evaluateAll((as) => as.map((a) => a.getAttribute('aria-label')));
+  assert.deepEqual(weeks.slice(-2), ['Vecka 22: 2 h', 'Vecka 23: 5 h']);
+  const months = await page.getByRole('figure', { name: 'Timmar per månad i år' }).locator('a.zb-chart__bar').count();
+  assert.equal(months, 6);
   assert.deepEqual(app.errors, []);
 });
 

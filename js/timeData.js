@@ -1,4 +1,5 @@
 // Tidposter från databasen: urval, mappning till TimeRow och projektval.
+import { entryState } from './core/dashboard.js';
 
 /** Kolumnerna för en tidpost med projekt, kund och faktura (supabase/02_fakturering.sql). */
 export const TIME_SELECT = 'select=id,date,minutes,notes,project_id,projects(name,customer_id,customers(name)),invoice_id,invoices(number,status)';
@@ -30,7 +31,7 @@ export function toTimeRow(r) {
  * något som databasen vägrar.
  */
 export function isLockedRow(row) {
-  return row.invoiceId != null && row.invoiceStatus !== 'draft';
+  return entryState(row.invoiceId, row.invoiceStatus) === 'billed';
 }
 
 export const projectLabel = (customerName, projectName) => `${customerName} – ${projectName}`;

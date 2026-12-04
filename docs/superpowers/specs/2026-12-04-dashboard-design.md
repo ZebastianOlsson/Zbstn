@@ -57,7 +57,7 @@
   - "Fakturera": Ny faktura med kunden och månaden förvalda.
 - **Diagram 1:** timmar per ISO-vecka, de senaste 26 veckorna. En serie. Stapeln länkar till Tid för den månad veckans torsdag ligger i.
 - **Diagram 2:** timmar per månad i år, staplade i "Fakturerad" och "Ej fakturerad (även utkast)". Stapeln länkar till Tid för månaden.
-- **Per kund:** timmar denna månad, timmar i år, ofakturerat och obetalt. Raden länkar till Tid med kunden vald.
+- **Per kund:** timmar denna månad, ofakturerat och obetalt, var och en länkad till sina poster.
 - **Tom databas:** korten visar 0 och diagrammen en text om att det inte finns någon tid än.
 
 ## Diagram

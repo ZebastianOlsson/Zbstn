@@ -926,6 +926,21 @@ test('tid: status=ofakturerad visar bara ofakturerade rader och väljaren står 
   assert.deepEqual(app.errors, []);
 });
 
+test('tid: status=ofakturerad utan ofakturerade rader säger Ingen ofakturerad tid i månaden', async (t) => {
+  const app = await open(t, {
+    hash: '#/tid?m=2026-12&status=ofakturerad',
+    entries: [entry(1, '2026-12-01', 450, '- utfärdad', 10, 3), entry(2, '2026-12-02', 60, '- utkast', 10, 4)],
+  });
+  const { page } = app;
+  await page.getByText('Ingen ofakturerad tid i december 2026.').waitFor();
+  assert.equal(await page.getByText('Ingen tid i december 2026.').count(), 0);
+  // Utan filtret visas raderna.
+  await showSelect(page).selectOption('');
+  await page.waitForFunction(() => document.querySelectorAll('.zb-time__row').length === 2);
+  assert.equal(await page.getByText('Ingen ofakturerad tid i december 2026.').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
 test('tid: byte av Visa uppdaterar adressen och månadsbyte behåller valet', async (t) => {
   const app = await open(t, {
     hash: '#/tid?m=2026-12',

@@ -278,8 +278,8 @@ test('perCustomer summerar per kund och sorterar på namn', () => {
     invoice({ id: 3, customer_id: 1, total_ore: 99_000, status: 'paid', paid_date: '2026-02-01' }),
   ];
   assert.deepEqual(perCustomer(entries, invoices, '2026-12-04'), [
-    { customerId: 2, customerName: 'Exempelkund AB', monthMinutes: 90, yearMinutes: 90, unbilledOre: 0, unpaidOre: 62_500 },
-    { customerId: 1, customerName: 'Kund AB', monthMinutes: 60, yearMinutes: 180, unbilledOre: 90_000 + 180_000 + 750_000, unpaidOre: 25_000 }, // 60 + 120 + 500 min à 900 kr/h
+    { customerId: 2, customerName: 'Exempelkund AB', monthMinutes: 90, unbilledOre: 0, unpaidOre: 62_500 },
+    { customerId: 1, customerName: 'Kund AB', monthMinutes: 60, unbilledOre: 90_000 + 180_000 + 750_000, unpaidOre: 25_000 }, // 60 + 120 + 500 min à 900 kr/h
   ]);
 });
 
@@ -298,5 +298,5 @@ test('perCustomer utelämnar kunder med bara nollor', () => {
 
 test('perCustomer tar namn från fakturan när kunden saknar tid', () => {
   const rows = perCustomer([], [invoice({ customer_id: 7, customer_name: 'Exempelkund AB' })], '2026-12-04');
-  assert.deepEqual(rows, [{ customerId: 7, customerName: 'Exempelkund AB', monthMinutes: 0, yearMinutes: 0, unbilledOre: 0, unpaidOre: 100_000 }]);
+  assert.deepEqual(rows, [{ customerId: 7, customerName: 'Exempelkund AB', monthMinutes: 0, unbilledOre: 0, unpaidOre: 100_000 }]);
 });

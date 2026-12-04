@@ -164,18 +164,16 @@ export function monthlyHours(entries, today) {
 /** Bara kunder med något värde skilt från noll, sorterade på namn. */
 export function perCustomer(entries, invoices, today) {
   const month = monthOf(today);
-  const year = today.slice(0, 4);
   const customers = new Map();
   const get = (customerId, customerName) => {
     if (!customers.has(customerId)) {
-      customers.set(customerId, { customerId, customerName, monthMinutes: 0, yearMinutes: 0, unbilledOre: 0, unpaidOre: 0 });
+      customers.set(customerId, { customerId, customerName, monthMinutes: 0, unbilledOre: 0, unpaidOre: 0 });
     }
     return customers.get(customerId);
   };
 
   for (const e of entries) {
     const row = get(e.customerId, e.customerName);
-    if (e.date.startsWith(year)) row.yearMinutes += e.minutes;
     if (monthOf(e.date) === month) row.monthMinutes += e.minutes;
   }
   for (const row of toInvoice(entries)) get(row.customerId, row.customerName).unbilledOre += row.amountOre;
@@ -184,6 +182,6 @@ export function perCustomer(entries, invoices, today) {
   }
 
   return [...customers.values()]
-    .filter((r) => r.monthMinutes !== 0 || r.yearMinutes !== 0 || r.unbilledOre !== 0 || r.unpaidOre !== 0)
+    .filter((r) => r.monthMinutes !== 0 || r.unbilledOre !== 0 || r.unpaidOre !== 0)
     .sort(byName);
 }

@@ -833,7 +833,8 @@ a { color: var(--zb-green); }
   .zb-dash__actions a { display: inline-block; padding: 0.2rem 0; }
 
   .zb-dash { gap: 1.5rem; }
-  .zb-dash__sub { font-size: var(--zb-size-label); }
+  .zb-dash__sub,
+  .zb-dash__extra { font-size: var(--zb-size-label); }
   .zb-dash__chartcard { padding: 0.75rem 0.75rem 0.5rem; }
   .zb-dash__cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
   .zb-dash__card { padding: 0.8rem 0.9rem 0.9rem; }

@@ -349,7 +349,8 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     summary.textContent = summaryText(summarize(visible.filter((r) => r.date.startsWith(monthKey))));
     const weeks = groupMonth(visible, year, month);
     if (weeks.length === 0) {
-      body.replaceChildren(h('p', { class: 'zb-body zb-time__empty' }, `Ingen tid i ${monthLabel}.`));
+      body.replaceChildren(h('p', { class: 'zb-body zb-time__empty' },
+        visa === UNBILLED ? `Ingen ofakturerad tid i ${monthLabel}.` : `Ingen tid i ${monthLabel}.`));
     } else {
       body.replaceChildren(...weeks.map(drawWeek));
     }

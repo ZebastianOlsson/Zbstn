@@ -3,6 +3,7 @@
 import { h, showError, errorText } from '../ui.js';
 import { formatHours, formatKronor, monthName } from '../core/format.js';
 import { dashboardCards, toInvoice, weeklyHours, monthlyHours, perCustomer } from '../core/dashboard.js';
+import { previousMonth } from '../core/invoice.js';
 import { loadDashboard } from '../dashboardData.js';
 import { barChart } from './charts.js';
 
@@ -66,13 +67,23 @@ function draw(root, { entries, invoices }, today) {
     billingSection.focus({ preventScroll: true });
   };
 
+  // Jämförelserna har egna länkar: förra veckan till den månad där veckans torsdag ligger (där Tid visar veckan),
+  // förra månaden till förra månaden.
+  const [prevWeek] = weeklyHours(entries, today, 2);
+  const prevMonth = previousMonth(today).from.slice(0, 7);
   const cards = h('div', { class: 'zb-dash__cards' },
-    card({ title: 'Denna vecka', href: tidHref(month), value: formatHours(c.weekMinutes), lines: [['förra veckan: ', nowrap(formatHours(c.prevWeekMinutes))]] }),
-    card({ title: 'Denna månad', href: tidHref(month), value: formatHours(c.monthMinutes), lines: [['förra månaden: ', nowrap(formatHours(c.prevMonthMinutes))]] }),
+    card({
+      title: 'Denna vecka', href: tidHref(month), value: formatHours(c.weekMinutes),
+      extras: [extraLink(tidHref(prevWeek.month), ['förra veckan: ', nowrap(formatHours(c.prevWeekMinutes))])],
+    }),
+    card({
+      title: 'Denna månad', href: tidHref(month), value: formatHours(c.monthMinutes),
+      extras: [extraLink(tidHref(prevMonth), ['förra månaden: ', nowrap(formatHours(c.prevMonthMinutes))])],
+    }),
     card({
       title: 'Ofakturerat', href: '#att-fakturera', onclick: toBilling,
       value: formatHours(c.unbilledMinutes), lines: [[nowrap(formatKronor(c.unbilledOre)), ' exkl. moms']],
-      extra: c.draftMinutes > 0 ? h('a', { class: 'zb-small zb-dash__extra', href: '#/fakturor?status=draft' }, `I utkast: ${formatHours(c.draftMinutes)}`) : null,
+      extras: c.draftMinutes > 0 ? [extraLink('#/fakturor?status=draft', `I utkast: ${formatHours(c.draftMinutes)}`)] : [],
     }),
     card({
       title: 'Obetalt', href: '#/fakturor?status=unpaid', value: formatKronor(c.unpaidOre),
@@ -94,7 +105,7 @@ function draw(root, { entries, invoices }, today) {
     billingSection,
     section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
     section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),
-    section('Per kund', customers.length > 0 ? customerTable(customers, month) : empty(NO_TIME), 'zb-dash__customers'));
+    section('Per kund', customers.length > 0 ? customerTable(customers, month, toBilling) : empty(NO_TIME), 'zb-dash__customers'));
 
   if (!hasTime) return;
   // Diagrammen ritas när de ligger på sidan, så att de får sin verkliga bredd från början.
@@ -119,15 +130,17 @@ function draw(root, { entries, invoices }, today) {
   }));
 }
 
-/** Ett kort. Rubriken, siffran och raderna under är en länk; extra är en egen länk under den. */
-function card({ title, href, onclick, value, lines, extra = null }) {
+/** Ett kort. Rubriken, siffran och raderna under är en länk; extras är egna länkar under den. */
+function card({ title, href, onclick, value, lines = [], extras = [] }) {
   return h('article', { class: 'zb-card zb-dash__card' },
     h('a', { class: 'zb-dash__cardlink', href, onclick },
       h('span', { class: 'zb-label zb-dash__cardtitle' }, title),
       h('span', { class: 'zb-dash__value' }, value),
       lines.map((line) => h('span', { class: 'zb-small zb-dash__sub' }, line))),
-    extra);
+    extras);
 }
+
+const extraLink = (href, text) => h('a', { class: 'zb-small zb-dash__extra', href }, text);
 
 function section(title, content, className = '') {
   const id = `zb-dash-${title.toLowerCase().replace(/[^a-zåäö]+/g, '-')}`;
@@ -165,19 +178,30 @@ function toInvoiceTable(rows) {
       }))));
 }
 
-function customerTable(rows, month) {
+/**
+ * Varje siffra länkar till sina poster: timmarna till Tid för månaden och kunden, det ofakturerade till Att fakturera
+ * (kundens rader där summerar till cellen) och det obetalda till kundens obetalda fakturor. En nolla utan poster
+ * länkas inte.
+ */
+function customerTable(rows, month, toBilling) {
   return h('div', { class: 'zb-dash__tablewrap' },
     h('table', { class: 'zb-dash__table' },
       h('thead', {}, h('tr', {},
         h('th', { scope: 'col' }, 'Kund'),
         h('th', { scope: 'col', class: 'zb-num' }, 'Denna månad'),
-        h('th', { scope: 'col', class: 'zb-num' }, 'I år'),
         h('th', { scope: 'col', class: 'zb-num' }, 'Ofakturerat'),
         h('th', { scope: 'col', class: 'zb-num' }, 'Obetalt'))),
       h('tbody', {}, rows.map((r) => h('tr', {},
         h('th', { scope: 'row' }, h('a', { href: tidHref(month, r.customerId) }, r.customerName)),
-        h('td', { class: 'zb-num', 'data-label': 'Denna månad' }, formatHours(r.monthMinutes)),
-        h('td', { class: 'zb-num', 'data-label': 'I år' }, formatHours(r.yearMinutes)),
-        h('td', { class: 'zb-num', 'data-label': 'Ofakturerat' }, formatKronor(r.unbilledOre)),
-        h('td', { class: 'zb-num', 'data-label': 'Obetalt' }, formatKronor(r.unpaidOre)))))));
+        h('td', { class: 'zb-num', 'data-label': 'Denna månad' },
+          h('a', { href: tidHref(month, r.customerId), 'aria-label': `${formatHours(r.monthMinutes)} denna månad för ${r.customerName}` },
+            formatHours(r.monthMinutes))),
+        h('td', { class: 'zb-num', 'data-label': 'Ofakturerat' },
+          r.unbilledOre === 0 ? formatKronor(0) : h('a', {
+            href: '#att-fakturera', onclick: toBilling, 'aria-label': `${formatKronor(r.unbilledOre)} ofakturerat för ${r.customerName}`,
+          }, formatKronor(r.unbilledOre))),
+        h('td', { class: 'zb-num', 'data-label': 'Obetalt' },
+          r.unpaidOre === 0 ? formatKronor(0) : h('a', {
+            href: `#/fakturor?status=unpaid&kund=${r.customerId}`, 'aria-label': `${formatKronor(r.unpaidOre)} obetalt för ${r.customerName}`,
+          }, formatKronor(r.unpaidOre))))))));
 }

@@ -65,7 +65,7 @@
   - **`monthlyHours(entries, today)`** ger `[{ month: 'ÅÅÅÅ-MM', billedMinutes, notBilledMinutes }]`.
     - Januari till och med innevarande månad.
     - `notBilledMinutes` är `unbilled` plus `draft`.
-  - **`perCustomer(entries, invoices, today)`** ger `[{ customerId, customerName, monthMinutes, yearMinutes, unbilledOre, unpaidOre }]`.
+  - **`perCustomer(entries, invoices, today)`** ger `[{ customerId, customerName, monthMinutes, unbilledOre, unpaidOre }]`.
     - Bara kunder med något värde skilt från 0.
     - Sorteras på kundnamn.
 - Regler (från specen):
