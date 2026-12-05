@@ -69,7 +69,7 @@
     - `values` är `values` ur Sheets `values.get` med `valueRenderOption=UNFORMATTED_VALUE` och `dateTimeRenderOption=SERIAL_NUMBER`, eller `[]`.
     - Rubrikerna matchas trimmade och oavsett skiftläge. `missingHeaders` listar de saknade obligatoriska rubrikerna i ordningen ovan, och då är `rows` tom.
     - Hela rader där Datum, Leverantör och Belopp är tomma hoppas över.
-  - **`kronorToOre(value) → number|null`**: ett ändligt tal i kronor blir `Math.round(value * 100)`. En sträng tolkas med `parseKronor`, och ett minustecken först godtas. Allt annat blir `null`.
+  - **`kronorToOre(value) → number|null`**: ett ändligt tal i kronor görs om via sin decimaltext (`String(value)`) och heltalsaritmetik. Fler än två decimaler avrundas bort från noll vid exakt halva, och exponentform (`1e-7`) ger `null`. Inget `Math.round` på flyttal. En sträng tolkas med `parseKronor`, och ett minustecken först godtas. Allt annat blir `null`.
   - **`parseVatRate(value) → 25|12|6|0|null`**: talen 25, 12, 6 och 0, talen 0.25, 0.12 och 0.06, och strängar som "25", "25 %" och "25%".
   - **`suggestedVatOre(amountInclOre, vatRate)`** = `divRound(amountInclOre * vatRate, 100 + vatRate)`.
   - **`checkExpenses(rows, files, today) → { rows: ExpenseRow[], unmatchedReceipts: DriveFile[] }`**.
