@@ -3,6 +3,7 @@
 // och övriga fel meddelandet med Försök igen (eller Anslut Drive när token gått ut eller nekats).
 import { h, busy, showError, clearError } from '../ui.js';
 import { GoogleError } from '../google.js';
+import { EXPENSE_TAB } from '../expenseData.js';
 
 const CONNECT_CODES = new Set(['not_connected', 'expired', 'denied', 'popup']); // felen där Anslut Drive är rätt knapp
 const FAILED = 'Något gick fel. Försök igen.';
@@ -16,7 +17,7 @@ const FAILED = 'Något gick fel. Försök igen.';
  * - notConfiguredText: ersätter inledningen före länken till Inställningar, t.ex. 'Välj kalkylarket i ' (när inte bara Google-inloggningen saknas).
  * - alert: false när samma läge redan visas med role="alert" på sidan, så att det inte läses upp två gånger.
  */
-export function driveState(result, { google, reload, connectText, alert = true, tab = 'Kostnader', notConfiguredText = null }) {
+export function driveState(result, { google, reload, connectText, alert = true, tab = EXPENSE_TAB, notConfiguredText = null }) {
   const errorBox = (message) => h('div', { class: 'zb-error', role: alert ? 'alert' : null }, message);
 
   /** Meddelande och en knapp som ansluter Drive eller försöker igen. Ett misslyckat försök visas under knappen. */
@@ -48,7 +49,7 @@ export function driveState(result, { google, reload, connectText, alert = true, 
     case 'not_connected':
       return stateBox(connectText, { connect: true });
     case 'missing_headers':
-      return errorBox(`Fliken ${tab} saknar rubrikerna: ${result.missingHeaders.join(', ')}.${tab === 'Kostnader' ? '' : ' Rubrikerna ska stå på första raden.'}`);
+      return errorBox(`Fliken ${tab} saknar rubrikerna: ${result.missingHeaders.join(', ')}.${tab === EXPENSE_TAB ? '' : ' Rubrikerna ska stå på första raden.'}`);
     case 'error':
       return stateBox(result.error.message, { connect: CONNECT_CODES.has(result.error.code), error: true });
     default:

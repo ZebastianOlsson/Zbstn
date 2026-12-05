@@ -799,7 +799,7 @@ test('Hämta från Dagbok: 401 ger Anslut Drive igen och saknad rubrik ett eget 
   const denied = await openDrive(t, { sheets: () => ({ status: 401, json: { error: { message: 'x' } } }) });
   await fetchButton(denied.page).click();
   await denied.page.getByRole('button', { name: 'Anslut Drive' }).waitFor();
-  assert.equal(await denied.page.getByText('Anslut Drive igen.').count() > 0, true);
+  await denied.page.getByText('Anslut Drive igen.', { exact: false }).first().waitFor();
 
   const values = [['Datum', 'Kund'], ['x', 'y']];
   const missing = await openDrive(t, { values });
@@ -807,10 +807,21 @@ test('Hämta från Dagbok: 401 ger Anslut Drive igen och saknad rubrik ett eget 
   await missing.page.getByText('Fliken Dagbok saknar rubrikerna: Timmar. Rubrikerna ska stå på första raden.').waitFor();
 });
 
-test('Hämta från Dagbok: ett fel som inte kommer från Google ger "Något gick fel" och knappen släpps', async (t) => {
+test('Hämta från Dagbok: ett fel från databasen visar felets text och knappen släpps', async (t) => {
   const app = await openDrive(t);
   const { page } = app;
   await page.route('**/rest/v1/time_entries?select=date,minutes*', (route) => route.abort('failed'));
+  await fetchButton(page).click();
+  await page.getByText(NETWORK).waitFor();
+  assert.equal(await fetchButton(page).isEnabled(), true);
+});
+
+test('Hämta från Dagbok: ett oväntat fel ger "Något gick fel" och knappen släpps', async (t) => {
+  const app = await openDrive(t);
+  const { page } = app;
+  await page.route('**/rest/v1/time_entries?select=date,minutes*', (route) => route.fulfill({
+    status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: '{}',
+  }));
   await fetchButton(page).click();
   await page.getByText('Något gick fel. Försök igen.').waitFor();
   assert.equal(await fetchButton(page).isEnabled(), true);
@@ -850,4 +861,93 @@ test('Hämta från Dagbok: efter en import visas dagarna som befintliga', async 
   await fetchButton(page).click();
   await page.getByText('Alla dagar i dagboken finns redan i appen.').waitFor();
   assert.equal(await page.getByText('3 finns redan i appen').count(), 1);
+});
+
+const pasted = 'Datum\tKund\tTimmar\tAnteckningar\n2026-10-05\tExempelbolaget AB\t6\t- a';
+const FETCH_SECTION = 'Exempelbolaget AB · november 2026';
+const PASTE_SECTION = 'Exempelbolaget AB · oktober 2026';
+
+test('Hämta från Dagbok: ett misslyckat nästa försök tar bort den hämtade förhandsgranskningen', async (t) => {
+  let fail = false;
+  const app = await openDrive(t, { sheets: () => (fail ? { status: 401, json: { error: { message: 'x' } } } : { json: { values: DRIVE_VALUES } }) });
+  const { page } = app;
+  await fetchButton(page).click();
+  await section(page, FETCH_SECTION).waitFor();
+  fail = true;
+  await fetchButton(page).click();
+  await page.getByRole('button', { name: 'Anslut Drive' }).waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Importera' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^Importera/ }).count(), 0);
+});
+
+test('Hämta från Dagbok: ett misslyckat försök lämnar en inklistrad förhandsgranskning kvar', async (t) => {
+  const app = await openDrive(t, { sheets: () => ({ status: 401, json: { error: { message: 'x' } } }) });
+  const { page } = app;
+  await preview(app, pasted);
+  await fetchButton(page).click();
+  await page.getByRole('button', { name: 'Anslut Drive' }).waitFor();
+  await section(page, PASTE_SECTION).waitFor();
+});
+
+test('Hämta från Dagbok: en hämtning ersätter en inklistrad förhandsgranskning utan fråga när den inte ändrats', async (t) => {
+  const { page } = await openDrive(t);
+  await preview({ page }, pasted);
+  await fetchButton(page).click();
+  await section(page, FETCH_SECTION).waitFor();
+  assert.equal(await section(page, PASTE_SECTION).count(), 0);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await importButton(page).isEnabled(), true);
+});
+
+test('Hämta från Dagbok: ändrad förhandsgranskning, Behåll ändringarna behåller den och säger det', async (t) => {
+  const { page } = await openDrive(t);
+  await preview({ page }, pasted);
+  await row(page, '2026-10-05').getByLabel('Timmar').fill('5');
+  await row(page, '2026-10-05').getByLabel('Timmar').press('Enter');
+  await fetchButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Behåll ändringarna' }).click();
+  await page.getByText('Förhandsgranskningen behölls.').waitFor();
+  assert.equal(await section(page, FETCH_SECTION).count(), 0);
+  assert.equal(await row(page, '2026-10-05').getByLabel('Timmar').inputValue(), '5');
+});
+
+test('Hämta från Dagbok: ändrad förhandsgranskning, Läs in på nytt ersätter den', async (t) => {
+  const { page } = await openDrive(t);
+  await preview({ page }, pasted);
+  await row(page, '2026-10-05').getByLabel('Timmar').fill('5');
+  await row(page, '2026-10-05').getByLabel('Timmar').press('Enter');
+  await fetchButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Läs in på nytt' }).click();
+  await section(page, FETCH_SECTION).waitFor();
+  assert.equal(await section(page, PASTE_SECTION).count(), 0);
+  assert.equal(await page.getByText('Förhandsgranskningen behölls.').count(), 0);
+});
+
+test('Hämta från Dagbok: inga nya dagar tar också bort en inklistrad förhandsgranskning', async (t) => {
+  const values = [DRIVE_HEADER, sheetRow('2026-11-03', 'Exempelbolaget AB', 8)];
+  const { page } = await openDrive(t, { values });
+  await preview({ page }, pasted);
+  await fetchButton(page).click();
+  await page.getByText('Alla dagar i dagboken finns redan i appen.').waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Importera' }).count(), 0);
+});
+
+test('Hämta från Dagbok: en flik utan dagar säger det i stället för noll och noll', async (t) => {
+  const { page } = await openDrive(t, { values: [DRIVE_HEADER] });
+  await fetchButton(page).click();
+  await page.getByText('Fliken Dagbok har inga dagar än.').waitFor();
+  assert.equal(await page.getByText('Alla dagar i dagboken').count(), 0);
+  assert.equal(await page.getByText('0 nya dagar').count(), 0);
+});
+
+test('Hämta från Dagbok: meddelandet om en tidigare import döljs när en ny hämtning börjar', async (t) => {
+  const entries = [appEntry('2026-11-03', 480)];
+  const { page } = await openDrive(t, { entries, rpc: () => { entries.push(appEntry('2026-11-02', 360), appEntry('2026-11-04', 240)); } });
+  await fetchButton(page).click();
+  await importButton(page).click();
+  const doneMessage = page.getByRole('status').filter({ hasText: 'Visa november 2026 i Tid' });
+  await doneMessage.waitFor();
+  await fetchButton(page).click();
+  await page.getByText('Alla dagar i dagboken finns redan i appen.').waitFor();
+  assert.equal(await doneMessage.isVisible(), false);
 });

@@ -27,7 +27,8 @@ const NO_SHEET_ROWS = 'Inga rader med datum hittades i det inklistrade.';
 const STATUS_MISSING = 'Kolumnen Status saknades – kontrollera själv att ingen dag redan är fakturerad.';
 const DRIVE_SOURCE = 'Dagbok från Drive'; // source_text för dagar som hämtats från arket i stället för klistrats in
 const NO_NEW_DAYS = 'Alla dagar i dagboken finns redan i appen.';
-const FETCH_FAILED = 'Något gick fel. Försök igen.';
+const EMPTY_TAB = 'Fliken Dagbok har inga dagar än.';
+const KEPT_PREVIEW = 'Förhandsgranskningen behölls. Hämta igen för att läsa in dagboken.';
 const NOT_CONFIGURED = 'Välj kalkylarket med fliken Dagbok i ';
 const plural = (n, one, many) => (n === 1 ? one : many);
 const needsTarget = (what) => `Välj kund och projekt för ${what}.`;
@@ -128,45 +129,60 @@ export async function render(el, { api, google, setLeaveGuard, today, params = {
     return `${newCount} ${plural(newCount, 'ny dag', 'nya dagar')} i dagboken · ${existingCount} finns redan i appen`;
   }
 
-  /** Läser dagboken och visar läget i kortet. Nya dagar går till samma förhandsgranskning som inklistrad text. */
+  /** Visar läget i kortet. summary är raden över rutan (tom när läget inte är ett lyckat svar). */
+  function showState(result) {
+    driveSummary.textContent = '';
+    driveBody.replaceChildren(driveState(result, {
+      google, reload: fetchDiary, connectText: 'Anslut Drive för att hämta dagboken.', tab: 'Dagbok', notConfiguredText: NOT_CONFIGURED,
+    }));
+  }
+
+  function showResult(result, kept) {
+    const empty = result.newCount === 0 && result.existingCount === 0;
+    driveSummary.textContent = empty ? '' : summaryText(result);
+    driveBody.replaceChildren(...[
+      empty && h('p', { class: 'zb-body' }, EMPTY_TAB),
+      !empty && result.newCount === 0 && h('p', { class: 'zb-body' }, NO_NEW_DAYS),
+      kept && h('p', { class: 'zb-body' }, KEPT_PREVIEW),
+      result.differs.length > 0 && differsTable(result.differs),
+    ].filter(Boolean));
+  }
+
+  /**
+   * Läser dagboken och visar läget i kortet. Nya dagar går till samma förhandsgranskning som inklistrad text.
+   * Det senaste valet gäller: en lyckad hämtning ersätter en inklistrad förhandsgranskning (med frågan om den ändrats).
+   * Ett misslyckat svar tar bara bort en förhandsgranskning som kom från Drive, så att den inte ser giltig ut.
+   */
   async function fetchDiary() {
     if (fetchButton.disabled || fetchButton.hasAttribute('aria-busy')) return;
-    const settle = (result) => {
-      driveSummary.textContent = '';
-      driveBody.replaceChildren(driveState(result, {
-        google, reload: fetchDiary, connectText: 'Anslut Drive för att hämta dagboken.', tab: 'Dagbok', notConfiguredText: NOT_CONFIGURED,
-      }));
-    };
+    let loaded;
     let next = null;
-    let result;
+    done.hidden = true;
     setLocked(true);
     try {
-      result = await busy(fetchButton, async () => {
-        const loaded = await loadDiary(api, google);
-        if (loaded.status !== 'ok') return loaded;
-        if (loaded.newCount > 0 && !(preview?.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS)))) {
-          next = await loadPreview(DRIVE_SOURCE, loaded.parsed, true);
-        }
-        return loaded;
+      loaded = await busy(fetchButton, async () => {
+        const result = await loadDiary(api, google);
+        if (result.status === 'ok' && result.newCount > 0) next = await loadPreview(DRIVE_SOURCE, result.parsed, true);
+        return result;
       }, 'Hämtar…');
-    } catch {
-      return void settle({ status: 'failed' });
+    } catch (err) {
+      loaded = err instanceof ApiError
+        ? { status: 'error', error: { message: err.message, code: 'api' } }
+        : { status: 'failed' };
     } finally {
       setLocked(false);
     }
-    if (result.status !== 'ok') return void settle(result);
 
-    driveSummary.textContent = summaryText(result);
-    driveBody.replaceChildren(...[
-      result.newCount === 0 && h('p', { class: 'zb-body' }, NO_NEW_DAYS),
-      result.differs.length > 0 && differsTable(result.differs),
-    ].filter(Boolean));
+    const ok = loaded.status === 'ok';
+    const replacing = preview !== null && (ok || preview.fromDrive);
+    const kept = replacing && preview.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS));
+    if (ok) showResult(loaded, kept);
+    else showState(loaded);
+    if (kept) return;
     if (next) {
       preview = next;
-      done.hidden = true;
       drawPreview();
-    } else if (result.newCount === 0 && preview?.fromDrive) {
-      if (preview.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS))) return;
+    } else if (replacing) {
       preview = null;
       view = null;
       box.replaceChildren();

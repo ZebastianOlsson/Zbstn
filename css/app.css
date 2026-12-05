@@ -382,11 +382,12 @@ a { color: var(--zb-green); }
 .zb-import__diff td { padding: 0.5rem; border-top: 1px solid var(--zb-border); }
 .zb-import__diff .zb-num { text-align: right; }
 .zb-import__diff td:first-child { white-space: nowrap; }
-.zb-import__diff td { overflow-wrap: anywhere; }
+.zb-import__diff td { overflow-wrap: break-word; }
 .zb-import__diff td:last-child { white-space: normal; }
 @media (max-width: 599.98px) {
-  .zb-import__diff th, .zb-import__diff td { padding-left: 0.3rem; padding-right: 0.3rem; }
-  .zb-import__diff th { letter-spacing: 0.02em; }
+  .zb-import__diff { font-size: 0.8125rem; }
+  .zb-import__diff th, .zb-import__diff td { padding-left: 0.25rem; padding-right: 0.25rem; }
+  .zb-import__diff th { letter-spacing: 0; font-size: 0.6875rem; }
 }
 .zb-import__hint { margin: 0; color: var(--zb-text-muted); }
 
