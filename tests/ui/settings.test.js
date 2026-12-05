@@ -18,10 +18,13 @@ async function waitUntil(fn, ms = 5000) {
 
 const writes = (app) => app.requests.filter((r) => r.method !== 'GET');
 
-/** settings: raden i company_settings (eller null); extra: fler routes; upsert: svar på POST. */
-async function open(t, { settings = null, extra = [], upsert, hash = '#/installningar' } = {}) {
+/**
+ * settings: raden i company_settings (eller null); extra: fler routes; upsert: svar på POST.
+ * google och googleClientId går vidare till openApp.
+ */
+async function open(t, { settings = null, extra = [], upsert, hash = '#/installningar', google, googleClientId } = {}) {
   const app = await openApp({
-    hash, now: NOW,
+    hash, now: NOW, google, googleClientId,
     routes: [
       { path: /^\/rest\/v1\/company_settings/, reply: () => ({ json: settings ? [settings] : [] }) },
       upsert && { method: 'POST', path: /^\/rest\/v1\/company_settings/, reply: upsert },
@@ -428,4 +431,141 @@ test('misslyckat sparande av fakturanumret behåller texten', async (t) => {
   await card.getByRole('alert').filter({ hasText: 'Något gick fel. Försök igen.' }).waitFor();
   assert.equal(await card.getByLabel('Nästa fakturanummer').inputValue(), '15');
   assert.equal(await card.getByRole('button', { name: 'Spara fakturanummer' }).isEnabled(), true);
+});
+
+// ---- Google Drive ----
+
+const driveCard = (page) => page.getByRole('region', { name: 'Google Drive' });
+const SHEET_ID = 'AbC_123-xyzAbC_123-xyz';
+const FOLDER_ID = 'Fold3r_Id-0123456789';
+const SHEET_LINK = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=0`;
+const FOLDER_LINK = `https://drive.google.com/drive/u/0/folders/${FOLDER_ID}`;
+const NOT_DRIVE = 'Det ser inte ut som en länk till Google Drive.';
+const GUIDE = 'https://github.com/ZebastianOlsson/Zbstn/blob/main/docs/google-drive.md';
+const SCOPES = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly';
+
+const storedGoogle = (page) => page.evaluate(() => sessionStorage.getItem('zb.google'));
+const googleReads = (app) => app.google.requests.filter((r) => /googleapis\.com$/.test(r.host) && r.host !== 'oauth2.googleapis.com');
+
+test('inställningar: Drive-länkar sparas som id', async (t) => {
+  const app = await openSettings(t, { upsert: echo });
+  const card = driveCard(app.page);
+  await card.getByLabel('Länk till kalkylarket').fill(` ${SHEET_LINK} `);
+  await card.getByLabel('Länk till kvittomappen').fill(FOLDER_LINK);
+  await card.getByRole('button', { name: 'Spara', exact: true }).click();
+  await card.getByText('Drive-länkarna är sparade.').waitFor();
+  const [post] = writes(app);
+  assert.match(post.path, /^\/rest\/v1\/company_settings/);
+  assert.equal(post.headers.prefer, 'return=representation,resolution=merge-duplicates');
+  assert.deepEqual(post.body, { google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID });
+  assert.deepEqual(googleReads(app), []);
+  assert.deepEqual(app.errors, []);
+});
+
+test('inställningar: sparade Drive-id visas som länkar och kan tömmas', async (t) => {
+  const app = await openSettings(t, {
+    settings: { ...SAVED_COMPANY, google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID }, upsert: echo,
+    extra: [{ path: /^\/rest\/v1\/customers/, reply: () => ({ json: [] }) }],
+  });
+  const { page } = app;
+  const card = driveCard(page);
+  assert.equal(await card.getByLabel('Länk till kalkylarket').inputValue(), `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`);
+  assert.equal(await card.getByLabel('Länk till kvittomappen').inputValue(), `https://drive.google.com/drive/folders/${FOLDER_ID}`);
+  await card.getByLabel('Länk till kvittomappen').fill('  ');
+  await page.getByRole('link', { name: 'Kunder' }).click();
+  await page.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+  await page.getByRole('button', { name: 'Stanna' }).click();
+  await card.getByRole('button', { name: 'Spara', exact: true }).click();
+  await card.getByText('Drive-länkarna är sparade.').waitFor();
+  assert.deepEqual(writes(app)[0].body, { google_sheet_id: SHEET_ID, receipts_folder_id: null });
+  await page.getByRole('link', { name: 'Kunder' }).click();
+  await page.getByRole('heading', { name: 'Kunder' }).waitFor();
+});
+
+test('inställningar: ogiltig länk ger meddelande och sparar inget', async (t) => {
+  const app = await openSettings(t, { upsert: echo });
+  const card = driveCard(app.page);
+  for (const [sheet, folder] of [['https://example.com/inte-drive', FOLDER_LINK], [SHEET_LINK, 'kvitton'], ['a/b c', '']]) {
+    await card.getByLabel('Länk till kalkylarket').fill(sheet);
+    await card.getByLabel('Länk till kvittomappen').fill(folder);
+    await card.getByRole('button', { name: 'Spara', exact: true }).click();
+    await card.getByRole('alert').filter({ hasText: NOT_DRIVE }).waitFor();
+  }
+  assert.deepEqual(writes(app), []);
+  assert.equal(await card.getByLabel('Länk till kvittomappen').inputValue(), '');
+});
+
+test('inställningar: Anslut Drive sparar token i sessionStorage och visar Drive är ansluten', async (t) => {
+  const app = await openSettings(t);
+  const { page } = app;
+  const card = driveCard(page);
+  assert.equal(await storedGoogle(page), null);
+  await card.getByRole('button', { name: 'Anslut Drive' }).click();
+  await card.getByText('Drive är ansluten').waitFor();
+  await card.getByRole('button', { name: 'Koppla från' }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Anslut Drive' }).count(), 0);
+  assert.deepEqual(JSON.parse(await storedGoogle(page)),
+    { accessToken: 'test-google-token', expiresAt: new Date(NOW).getTime() + 3600_000 });
+  const local = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
+  assert.equal(local.includes('test-google-token'), false);
+  // Googles skript laddades en gång och inloggningen bad om exakt de två läsande behörigheterna.
+  assert.equal(app.google.requests.filter((r) => r.path === '/gsi/client').length, 1);
+  const [login] = app.google.requests.filter((r) => r.path.startsWith('/fake/token'));
+  const query = new URL(login.url).searchParams;
+  assert.equal(query.get('client_id'), 'test-client-id.apps.googleusercontent.com');
+  assert.equal(query.get('scope'), SCOPES);
+  assert.deepEqual(googleReads(app), []);
+  assert.deepEqual(writes(app), []);
+  assert.deepEqual(app.errors, []);
+});
+
+test('inställningar: nekad inloggning visar felet och Anslut Drive ligger kvar', async (t) => {
+  const app = await openSettings(t, { google: { token: 'popup_closed' } });
+  const { page } = app;
+  const card = driveCard(page);
+  await card.getByRole('button', { name: 'Anslut Drive' }).click();
+  await card.getByRole('alert').filter({ hasText: 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.' }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Anslut Drive' }).isEnabled(), true);
+  assert.equal(await storedGoogle(page), null);
+  // Andra försöket lyckas och tar bort felet.
+  app.google.token = { error: 'access_denied' };
+  await card.getByRole('button', { name: 'Anslut Drive' }).click();
+  await waitUntil(() => app.google.requests.filter((r) => r.path.startsWith('/fake/token')).length === 2);
+  await card.getByRole('alert').waitFor();
+  app.google.token = { access_token: 'test-google-token', expires_in: 3600, scope: SCOPES };
+  await card.getByRole('button', { name: 'Anslut Drive' }).click();
+  await card.getByText('Drive är ansluten').waitFor();
+  assert.equal(await card.getByRole('alert').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('inställningar: Koppla från tar bort token', async (t) => {
+  const app = await openSettings(t);
+  const { page } = app;
+  const card = driveCard(page);
+  await card.getByRole('button', { name: 'Anslut Drive' }).click();
+  await card.getByRole('button', { name: 'Koppla från' }).click();
+  await card.getByRole('button', { name: 'Anslut Drive' }).waitFor();
+  assert.equal(await card.getByText('Drive är ansluten').count(), 0);
+  assert.equal(await storedGoogle(page), null);
+  await waitUntil(() => app.google.requests.some((r) => r.host === 'oauth2.googleapis.com'));
+  const revoke = app.google.requests.find((r) => r.host === 'oauth2.googleapis.com');
+  assert.equal(new URL(revoke.url).searchParams.get('token'), 'test-google-token');
+  // Efter omladdning är Drive fortfarande frånkopplad.
+  await page.reload();
+  await driveCard(page).getByRole('button', { name: 'Anslut Drive' }).waitFor();
+  assert.deepEqual(app.errors, []);
+});
+
+test('inställningar: utan klient-id visas att Google-inloggningen inte är inställd', async (t) => {
+  const app = await openSettings(t, { googleClientId: '' });
+  const card = driveCard(app.page);
+  await card.getByText('Google-inloggningen är inte inställd än. Se guiden.').waitFor();
+  const link = card.getByRole('link', { name: 'Se guiden' });
+  assert.equal(await link.getAttribute('href'), GUIDE);
+  assert.equal(await card.getByRole('button', { name: 'Anslut Drive' }).count(), 0);
+  assert.equal(await card.getByText('Drive är ansluten').count(), 0);
+  // Länkarna går ändå att spara.
+  assert.equal(await card.getByLabel('Länk till kalkylarket').isEnabled(), true);
+  assert.deepEqual(app.google.requests, []);
 });

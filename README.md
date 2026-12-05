@@ -14,17 +14,23 @@ Datan finns bara i Supabase. Sätt upp databasen så här:
 
 1. Öppna SQL Editor i Supabase-projektet och kör `supabase/01_grund.sql` (New query, klistra in hela filen, Run).
 2. Kör sedan `supabase/02_fakturering.sql` på samma sätt.
-3. Skapa kontot under Authentication → Users → Add user.
-4. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
+3. Kör sist `supabase/03_drive.sql` på samma sätt.
+4. Skapa kontot under Authentication → Users → Add user.
+5. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
 
 Att tänka på när skripten körs:
 
-- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`.
-- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql` bort. Kör därför alltid `02_fakturering.sql` igen efter varje körning av `01_grund.sql`.
-- Båda skripten tål att köras om på live-data. De skapar bara det som saknas, ersätter funktioner, regler och behörigheter, och tar aldrig bort data.
+- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`, och `03_drive.sql` efter båda.
+- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql` och `03_drive.sql` bort. Kör därför alltid `02_fakturering.sql` och sedan `03_drive.sql` igen efter varje körning av `01_grund.sql`.
+- `03_drive.sql` lägger till kolumnerna för kalkylarkets och kvittomappens Drive-id i inställningarna.
+- Skripten tål att köras om på live-data. De skapar bara det som saknas, ersätter funktioner, regler och behörigheter, och tar aldrig bort data.
 - `02_fakturering.sql` skapar också den privata Storage-fickan `fakturor` där fakturornas PDF:er sparas.
 - Det är alltid säkert att köra `02_fakturering.sql` igen, även om en tidigare version av filen redan har körts. Den senaste versionen lägger till spärren mot fakturadatum efter idag, sparar bolagets uppgifter på varje utfärdad faktura och kontrollerar PDF:ens sökväg. Kör den en gång till om du körde den före den ändringen. Fakturor som redan utfärdats behåller sina uppgifter; en PDF som skapas för dem senare tar bolagets uppgifter från Inställningar.
-- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`03_…sql` och så vidare), inte i de befintliga.
+- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`04_…sql` och så vidare), inte i de befintliga.
+
+## Google Drive
+
+Kostnaderna och kvittona läses direkt från ägarens Google Drive, och appen kan bara läsa. Engångsinställningen hos Google (projekt, klient-id och samtyckesskärm) beskrivs i [docs/google-drive.md](docs/google-drive.md). Klient-id:t läggs i `config.js` som `googleClientId`, och länkarna till kalkylarket och kvittomappen klistras in under Inställningar.
 
 ## Före första riktiga fakturan
 
@@ -46,6 +52,6 @@ npm test          # kärnlogik och användargränssnitt (Node och Playwright)
 npm run test:db   # databastester
 ```
 
-- `npm test` kör `node --test` på `tests/core` och `tests/ui`. Gränssnittstesterna startar appen i en riktig webbläsare (Playwright, installerat globalt) mot en påhittad Supabase.
+- `npm test` kör `node --test` på `tests/core` och `tests/ui`. Gränssnittstesterna startar appen i en riktig webbläsare (Playwright, installerat globalt) mot en påhittad Supabase och en påhittad Google.
 - `npm run test:db` kräver en lokal Postgres 16. Skriptet `tests/db/run.sh` startar tjänsten, skapar rollen `zbstn_test` med lösenordet `zbstn_test` om den saknas och kör testerna mot den. Rollen och lösenordet är bara lokala testvärden. Varje testfil får en färsk databas med en Supabase-stub (`tests/db/supabase-stub.sql`) och alla filer i `supabase/` körda två gånger.
 - Tester använder bara påhittade uppgifter, som `Kund AB` och `Exempelbolaget AB`.

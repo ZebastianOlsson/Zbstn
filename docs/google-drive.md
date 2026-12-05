@@ -1,0 +1,72 @@
+# Google Drive: engångsinställning
+
+Appen läser kostnaderna i kalkylarkets flik **Kostnader** och kvittona i kvittomappen direkt från din Google Drive. För det behöver appen ett eget inloggnings-id hos Google (ett OAuth-klient-id). Du gör inställningen en gång. Den tar ungefär tio minuter.
+
+Appen får bara läsa. Behörigheterna är:
+
+- `https://www.googleapis.com/auth/spreadsheets.readonly`: läsa kalkylark.
+- `https://www.googleapis.com/auth/drive.metadata.readonly`: se namn och länkar för filerna i Drive, inte deras innehåll.
+
+Appen kan alltså inte ändra, flytta eller radera något i din Drive.
+
+## 1. Skapa ett projekt
+
+1. Öppna [Google Cloud Console](https://console.cloud.google.com/) och logga in med det Google-konto som äger kalkylarket och kvittomappen.
+2. Välj projektväljaren högst upp och sedan **New project**.
+3. Ge projektet ett namn, till exempel `Zbstn`, och välj **Create**. Se till att det nya projektet är valt innan du går vidare.
+
+## 2. Aktivera de två API:erna
+
+1. Gå till **APIs & Services → Library**.
+2. Sök på **Google Sheets API**, öppna det och välj **Enable**.
+3. Gör likadant med **Google Drive API**.
+
+## 3. Ställ in samtyckesskärmen
+
+Samtyckesskärmen är rutan där Google frågar om appen får läsa dina filer.
+
+1. Gå till **APIs & Services → OAuth consent screen** (i nyare versioner **Google Auth Platform → Branding**).
+2. Välj användartypen **External**.
+3. Fyll i appens namn, till exempel `Zbstn`, och din e-postadress som kontaktadress. Övriga fält kan vara tomma.
+4. Låt appen ligga kvar i läget **Testing**. Publicera den inte.
+5. Under **Test users** (eller **Audience**) lägger du till ditt eget Google-konto som testanvändare. Bara testanvändare kan logga in.
+
+## 4. Skapa klient-id:t
+
+1. Gå till **APIs & Services → Credentials** (eller **Google Auth Platform → Clients**).
+2. Välj **Create credentials → OAuth client ID**.
+3. Välj typen **Web application** och ge den ett namn, till exempel `Zbstn webb`.
+4. Under **Authorized JavaScript origins** lägger du till `https://zebastianolsson.github.io`. Ingen sökväg och inget snedstreck på slutet.
+5. Lämna **Authorized redirect URIs** tomt och välj **Create**.
+6. Kopiera **Client ID**. Det slutar på `.apps.googleusercontent.com`. Klienthemligheten (client secret) behövs inte och ska aldrig ligga i repot.
+
+## 5. Klistra in klient-id:t i appen
+
+Klient-id:t är publikt och ger ingen åtkomst i sig. Det ligger i `config.js` i repot, bredvid Supabase-adressen:
+
+```js
+googleClientId: "<ditt klient-id>.apps.googleusercontent.com"
+```
+
+När ändringen är publicerad visar Inställningar knappen **Anslut Drive** i stället för "Google-inloggningen är inte inställd än".
+
+## 6. Välj kalkylarket och kvittomappen
+
+1. Öppna **Inställningar** i appen.
+2. Under **Google Drive** klistrar du in länken till kalkylarket (adressen när arket är öppet) och länken till kvittomappen (adressen när mappen är öppen i Drive). Välj **Spara**.
+3. Appen sparar bara arkets och mappens id i databasen, aldrig i repot.
+
+## 7. Första anslutningen
+
+1. Välj **Anslut Drive**. Googles inloggningsfönster öppnas.
+2. Första gången visar Google varningen **"Google har inte verifierat appen"** (Google hasn't verified this app). Det är väntat för en personlig app i läget Testing. Välj **Fortsätt** (Continue) för att gå vidare.
+3. Godkänn att appen får läsa kalkylark och se filerna i Drive. Kryssa i båda rutorna om Google frågar per behörighet.
+
+Anslutningen gäller i ungefär en timme och bara i den fliken. Därefter visar appen **Anslut Drive** igen. Appen sparar ingen inloggning hos Google mellan gångerna.
+
+## Om något inte fungerar
+
+- **"Google nekade åtkomst"**: anslut igen och godkänn båda behörigheterna. Kontrollera att ditt konto finns bland testanvändarna.
+- **Inloggningsfönstret säger att adressen inte är tillåten** (origin mismatch): kontrollera att `https://zebastianolsson.github.io` står exakt så under Authorized JavaScript origins. Ändringen kan ta några minuter att slå igenom.
+- **"Arket eller mappen hittades inte"**: kontrollera länkarna under Inställningar och att de pekar på filer som ditt konto kan öppna.
+- **Fönstret öppnas inte**: tillåt popup-fönster för appens adress i webbläsaren.

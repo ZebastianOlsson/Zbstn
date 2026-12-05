@@ -1,16 +1,20 @@
-// Startar appen i en riktig webbläsare mot en låtsad Supabase.
+// Startar appen i en riktig webbläsare mot en låtsad Supabase och en påhittad Google (tests/ui/google.js).
 // Playwright är installerat globalt och går inte att ladda med ESM-import.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createFakeGoogle } from './google.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const FAKE_HOST = 'fake.supabase.co';
-const TEST_CONFIG = `window.ZB_CONFIG = { supabaseUrl: 'https://${FAKE_HOST}', supabasePublishableKey: 'sb_publishable_test' };\n`;
+export const TEST_GOOGLE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
+const testConfig = (googleClientId) => `window.ZB_CONFIG = ${JSON.stringify({
+  supabaseUrl: `https://${FAKE_HOST}`, supabasePublishableKey: 'sb_publishable_test', googleClientId,
+})};\n`;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.png': 'image/png',
@@ -25,13 +29,13 @@ export const TEST_SESSION = {
   accessToken: 'test-access', refreshToken: 'test-refresh', userId: '00000000-0000-0000-0000-000000000001',
 };
 
-/** Statisk server för repot. config.js ersätts med den låtsade Supabase-adressen. */
-async function startServer() {
+/** Statisk server för repot. config.js ersätts med den låtsade Supabase-adressen och testets klient-id. */
+async function startServer(googleClientId) {
   const server = createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
     if (path === '/config.js') {
       res.writeHead(200, { 'Content-Type': TYPES['.js'] });
-      res.end(TEST_CONFIG);
+      res.end(testConfig(googleClientId));
       return;
     }
     const file = normalize(join(ROOT, path === '/' ? 'index.html' : path));
@@ -64,10 +68,16 @@ function parseBody(request) {
  *   kroppen som Buffer (t.ex. en uppladdad PDF) eller null.
  *   Om reply kastar avbryts anropet som ett nätfel. Obesvarade anrop får [].
  * now: tidpunkt (Date, ms eller ISO-sträng) som webbläsarens klocka låses till. Tidszonen är Europe/Stockholm.
- * Returnerar { page, requests, errors, close }.
+ * google: inställningar för den påhittade Google (se createFakeGoogle i google.js). googleClientId: klient-id:t i
+ *   config.js ('' = inloggningen är inte inställd).
+ * Returnerar { page, requests, google, errors, close }, där requests är anropen till Supabase och google.requests
+ *   anropen till Google.
  */
-export async function openApp({ routes = [], session = true, hash = '#/tid', now } = {}) {
-  const server = await startServer();
+export async function openApp({
+  routes = [], session = true, hash = '#/tid', now, google: googleOptions, googleClientId = TEST_GOOGLE_CLIENT_ID,
+} = {}) {
+  const server = await startServer(googleClientId);
+  const google = createFakeGoogle(googleOptions);
   const browser = await chromium.launch();
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 }, locale: 'sv-SE', timezoneId: 'Europe/Stockholm',
@@ -95,6 +105,7 @@ export async function openApp({ routes = [], session = true, hash = '#/tid', now
     const request = route.request();
     const url = new URL(request.url());
     if (url.hostname === '127.0.0.1') return route.continue();
+    if (google.handles(url)) return google.handle(route);
     if (url.hostname !== FAKE_HOST) return route.abort(); // t.ex. typsnitt: testerna går inte ut på nätet
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
 
@@ -125,5 +136,5 @@ export async function openApp({ routes = [], session = true, hash = '#/tid', now
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
   }
-  return { page, requests, errors, close };
+  return { page, requests, google, errors, close };
 }

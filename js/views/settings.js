@@ -1,4 +1,4 @@
-// Inställningar: bolagets uppgifter, betalning och nästa fakturanummer, standardtimpris och säkerhetskopia.
+// Inställningar: bolagets uppgifter, betalning och nästa fakturanummer, standardtimpris, Google Drive och säkerhetskopia.
 // Efter en lyckad säkerhetskopia skickar vyn händelsen BACKUP_DONE_EVENT på window (detail: { lastBackupAt }),
 // så att appens påminnelse försvinner utan omladdning.
 import { h, busy, showError, clearError, errorText } from '../ui.js';
@@ -6,6 +6,8 @@ import { ApiError } from '../api.js';
 import { priceField, parsePrice } from './price.js';
 import { textValue, multilineValue, fieldText } from './fields.js';
 import { BACKUP_TABLES, buildBackup, backupFileName, localDateOf } from '../core/backup.js';
+import { parseDriveId } from '../core/expenses.js';
+import { GoogleError } from '../google.js';
 
 export const BACKUP_DONE_EVENT = 'zb:backup-done';
 
@@ -38,13 +40,22 @@ const PAYMENT_FIELDS = [
   { column: 'bic', label: 'BIC' },
   { column: 'invoice_footer', label: 'Sidfotstext på fakturan', kind: 'multiline' },
 ];
+
+const DRIVE_GUIDE = 'https://github.com/ZebastianOlsson/Zbstn/blob/main/docs/google-drive.md';
+const NOT_DRIVE = 'Det ser inte ut som en länk till Google Drive.';
+// Fälten i kortet Google Drive. Id:t sparas; fältet visar en länk byggd av id:t.
+const DRIVE_FIELDS = [
+  { column: 'google_sheet_id', label: 'Länk till kalkylarket', link: (id) => `https://docs.google.com/spreadsheets/d/${id}/edit` },
+  { column: 'receipts_folder_id', label: 'Länk till kvittomappen', link: (id) => `https://drive.google.com/drive/folders/${id}` },
+];
+
 const COLUMNS = ['default_hourly_rate_ore', 'last_backup_at', ...COMPANY_FIELDS.map((f) => f.column),
-  ...PAYMENT_FIELDS.map((f) => f.column), 'next_invoice_number'];
+  ...PAYMENT_FIELDS.map((f) => f.column), 'next_invoice_number', ...DRIVE_FIELDS.map((f) => f.column)];
 
 const backupText = (lastBackupAt) => (lastBackupAt ? `Senaste kopian: ${localDateOf(lastBackupAt)}` : NO_BACKUP);
 
-/** ctx = { api, setLeaveGuard, today } */
-export async function render(el, { api, setLeaveGuard, today }) {
+/** ctx = { api, google, setLeaveGuard, today } */
+export async function render(el, { api, google, setLeaveGuard, today }) {
   el.replaceChildren(h('h1', { class: 'zb-h2' }, 'Inställningar'));
   const [[settings], numbered] = await Promise.all([
     api.selectAll('company_settings', `select=${COLUMNS.join(',')}&order=owner_id`),
@@ -61,6 +72,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
     card('installningar-betalning', 'Betalning', 'Så betalar kunden. Fyll i clearing- och kontonummer, bankgiro eller IBAN och BIC.',
       payment, number),
     rateCard(api, unsaved, values.default_hourly_rate_ore ?? null),
+    driveCard(api, google, unsaved, values),
     backupCard(api, today, values.last_backup_at ?? null));
   setLeaveGuard(() => unsaved.some((isUnsaved) => isUnsaved()));
 }
@@ -220,6 +232,88 @@ function rateCard(api, unsaved, savedRate) {
   status);
   unsaved.push(() => input.value.trim() !== savedText);
   return form;
+}
+
+/**
+ * Google Drive: anslutningen (Anslut Drive / Koppla från) och länkarna till kalkylarket och kvittomappen.
+ * Länkarna sparas som Drive-id:n i company_settings. Ett tomt fält sparas som null.
+ */
+function driveCard(api, google, unsaved, values) {
+  const connection = h('div', { class: 'zb-settings__connection', 'aria-live': 'polite' });
+
+  function showConnection() {
+    if (!google.isConfigured()) {
+      connection.replaceChildren(h('p', { class: 'zb-body' }, 'Google-inloggningen är inte inställd än. ',
+        h('a', { href: DRIVE_GUIDE, target: '_blank', rel: 'noopener' }, 'Se guiden'), '.'));
+      return null;
+    }
+    let button;
+    if (google.isConnected()) {
+      button = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost', onclick: () => {
+        clearError(connection);
+        google.disconnect();
+        showConnection()?.focus();
+      } }, 'Koppla från');
+      connection.replaceChildren(h('div', { class: 'zb-form__actions' }, h('p', { class: 'zb-body' }, 'Drive är ansluten'), button));
+    } else {
+      button = h('button', { type: 'button', class: 'zb-btn zb-btn--primary', onclick: async () => {
+        clearError(connection);
+        try {
+          await busy(button, () => google.connect(), 'Ansluter…');
+        } catch (err) {
+          return void showError(connection, err instanceof GoogleError ? err.message : errorText(err));
+        }
+        showConnection()?.focus();
+      } }, 'Anslut Drive');
+      connection.replaceChildren(h('div', { class: 'zb-form__actions' }, button));
+      google.preload(); // så att Googles fönster kan öppnas direkt i klicket
+    }
+    return button;
+  }
+
+  const fieldLink = (f, id) => (id ? f.link(id) : '');
+  const items = DRIVE_FIELDS.map((f) => {
+    const id = `installningar-${f.column}-${nextId++}`;
+    const input = h('input', { type: 'text', id, name: f.column, inputmode: 'url', autocomplete: 'off',
+      value: fieldLink(f, values[f.column] ?? null) });
+    return { f, input, el: h('div', { class: 'zb-field' }, h('label', { for: id }, f.label), input) };
+  });
+  // Fältets id: null när fältet är tomt och undefined när texten inte går att tolka.
+  const read = (input) => (input.value.trim() === '' ? null : parseDriveId(input.value) ?? undefined);
+  let saved = Object.fromEntries(items.map(({ f }) => [f.column, values[f.column] ?? null]));
+
+  const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Spara');
+  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const form = h('form', { class: 'zb-form', onsubmit: async (event) => {
+    event.preventDefault();
+    clearError(form);
+    status.textContent = '';
+    const row = Object.fromEntries(items.map(({ f, input }) => [f.column, read(input)]));
+    if (Object.values(row).includes(undefined)) return void showError(form, NOT_DRIVE);
+    const sent = items.map(({ input }) => input.value);
+    let rows;
+    try {
+      rows = await busy(button, () => api.upsert('company_settings', row));
+    } catch (err) {
+      return void showError(form, errorText(err)); // texten ligger kvar i fälten
+    }
+    const stored = rows?.[0] ?? {};
+    saved = Object.fromEntries(items.map(({ f }) => [f.column, f.column in stored ? stored[f.column] : row[f.column]]));
+    // Fälten visar länkarna till det sparade, utom där ägaren hunnit skriva något nytt medan det sparades.
+    items.forEach(({ f, input }, i) => { if (input.value === sent[i]) input.value = fieldLink(f, saved[f.column]); });
+    status.textContent = 'Drive-länkarna är sparade.';
+  } },
+  h('div', { class: 'zb-settings__fields' }, items.map((item) => item.el)),
+  h('div', { class: 'zb-form__actions' }, button),
+  status);
+  unsaved.push(() => items.some(({ f, input }) => read(input) !== saved[f.column]));
+
+  showConnection();
+  return h('section', { class: 'zb-card zb-settings__card', 'aria-labelledby': 'installningar-drive-rubrik' },
+    h('h2', { class: 'zb-h3', id: 'installningar-drive-rubrik' }, 'Google Drive'),
+    h('p', { class: 'zb-body' },
+      'Appen läser kostnaderna i kalkylarkets flik Kostnader och kvittona i kvittomappen. Den kan bara läsa, aldrig ändra något i din Drive.'),
+    connection, form);
 }
 
 function backupCard(api, today, lastBackupAt) {

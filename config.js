@@ -3,5 +3,8 @@
 // av databasreglerna (RLS). Den hemliga nyckeln (secret) får aldrig ligga här.
 window.ZB_CONFIG = {
   supabaseUrl: "https://xgimzultkppvlfkercvs.supabase.co",
-  supabasePublishableKey: "sb_publishable_v1fPuRf8qc91ol_T2TbWww_SxxBmcwo"
+  supabasePublishableKey: "sb_publishable_v1fPuRf8qc91ol_T2TbWww_SxxBmcwo",
+  // Google-inloggningens OAuth-klient-id (typen Web application), se docs/google-drive.md. Id:t är publikt
+  // och ger ingen åtkomst i sig. Tomt betyder att Drive-anslutningen inte är inställd än.
+  googleClientId: ""
 };

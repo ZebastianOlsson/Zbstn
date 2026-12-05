@@ -1,5 +1,6 @@
 // Start, inloggningsspärr, hash-routing och navigering.
 import { createApi } from './api.js';
+import { createGoogle } from './google.js';
 import { todayIso } from './core/format.js';
 import { backupDue } from './core/backup.js';
 import { BACKUP_DONE_EVENT } from './views/settings.js';
@@ -76,6 +77,7 @@ function start() {
   const root = document.getElementById('app');
   const config = window.ZB_CONFIG;
   const api = createApi({ url: config.supabaseUrl, key: config.supabasePublishableKey });
+  const google = createGoogle({ clientId: config.googleClientId ?? '' });
   let layout = null;
   let renderCount = 0;
   let leaveGuard = null;
@@ -221,7 +223,7 @@ function start() {
       const setLeaveGuard = (fn) => {
         if (current === renderCount) leaveGuard = fn;
       };
-      const ctx = { api, navigate, setLeaveGuard, params: { ...query, ...route.params }, today: todayIso() };
+      const ctx = { api, google, navigate, setLeaveGuard, params: { ...query, ...route.params }, today: todayIso() };
       await view.render(el, ctx);
     } catch (err) {
       if (current === renderCount) showError(el, errorText(err));

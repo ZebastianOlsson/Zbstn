@@ -74,8 +74,9 @@ test('01 och 02 kan köras igen på en databas med fakturor', async () => {
      where conrelid in ('public.time_entries'::regclass, 'public.company_settings'::regclass)
        and contype in ('f', 'c')
      group by 1 order by 1`);
+  // company_settings: timpriset och fakturanumret (01, 02) och de två Drive-id:na (03).
   assert.deepEqual(rows, [
-    { t: 'company_settings', n: '2' },
+    { t: 'company_settings', n: '4' },
     { t: 'time_entries', n: '4' },
   ]);
 });
