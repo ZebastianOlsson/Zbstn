@@ -105,14 +105,15 @@ const COSTS = [
 
 /**
  * drive: 'connected' (inställd och ansluten), 'disconnected' (inställd, inte ansluten) eller 'unset' (inga länkar
- * i Inställningar, som i de äldre testerna). sheets: svaret på arket, standard COSTS.
+ * i Inställningar, som i de äldre testerna). sheets: svaret på arket, standard COSTS. googleDrive: svaret på
+ * kvittomappens filista, standard en tom mapp.
  */
-async function open(t, { hash = '#/', drive = 'unset', sheets, googleClientId, ...options } = {}) {
+async function open(t, { hash = '#/', drive = 'unset', sheets, googleDrive, googleClientId, ...options } = {}) {
   const fake = fakeDb(options);
   const settings = drive === 'unset' ? {} : { google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID };
   const app = await openApp({
     hash, now: NOW, googleClientId,
-    google: { sheets: sheets ?? (() => ({ json: { values: COSTS } })) },
+    google: { sheets: sheets ?? (() => ({ json: { values: COSTS } })), drive: googleDrive },
     routes: [...fake.routes, {
       path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/, reply: () => ({ json: [settings] }),
     }],
@@ -459,6 +460,36 @@ test('översikt: Kostnader i år och Resultat i år stämmer med Kostnader- och 
   assert.deepEqual(app.errors, []);
 });
 
+/**
+ * Varje resultatetikett hålls vid sin egen grupp: den är centrerad över gruppen, eller (vid kanten) slutar eller
+ * börjar där gruppen gör, och månaden i texten är gruppens.
+ */
+async function notesAtOwnGroup(chart) {
+  const placed = await chart.locator('svg').evaluate((svg) => {
+    const groups = [...svg.querySelectorAll('.zb-chart__group')].map((g) => {
+      const boxes = [...g.querySelectorAll('.zb-chart__hit')].map((r) => r.getBBox());
+      const slot = { from: boxes[0].x, to: boxes.at(-1).x + boxes.at(-1).width };
+      const label = g.querySelector('a').getAttribute('aria-label').slice(0, 3).toLowerCase();
+      return { ...slot, label };
+    });
+    return [...svg.querySelectorAll('.zb-chart__note')].map((n) => {
+      const box = n.getBBox();
+      const month = n.textContent.split(' ')[1];
+      const own = groups.find((g) => g.label === month);
+      return { month, anchor: n.getAttribute('text-anchor'), x: Number(n.getAttribute('x')), from: box.x, to: box.x + box.width, own };
+    });
+  });
+  assert.ok(placed.length >= 1);
+  for (const note of placed) {
+    assert.ok(note.own, JSON.stringify(note));
+    // Ankarpunkten ligger inom månadens egen del av diagrammet.
+    assert.ok(note.x >= note.own.from - 0.5 && note.x <= note.own.to + 0.5, JSON.stringify(note));
+    if (note.anchor === 'end') assert.ok(note.to <= note.own.to + 1, JSON.stringify(note));
+  }
+  // Den senaste etiketten slutar vid december, inte över november.
+  assert.equal(placed.at(-1).month, 'dec');
+}
+
 test('översikt: diagram 3 har en grupp per månad, länkar per stapel och Resultat som etikett', async (t) => {
   const app = await open(t, { drive: 'connected' });
   const { page } = app;
@@ -491,16 +522,23 @@ test('översikt: diagram 3 har en grupp per månad, länkar per stapel och Resul
     ['November', '1 600,00 kr', '1 000,00 kr', '600,00 kr'],
     ['December', '0,00 kr', '500,00 kr', '-500,00 kr'],
   ]);
-  // Resultatet står över grupperna; den senaste månaden har alltid sin etikett.
+  // Resultatet står över grupperna med månaden i texten; den senaste månaden har alltid sin etikett.
   const notes = (await chart.locator('.zb-chart__note').allTextContents()).map(text);
-  assert.ok(notes.length >= 1 && notes.every((n) => /^Resultat -?[0-9 ]+,[0-9]{2} kr$/.test(n)), notes.join('|'));
-  assert.equal(notes.at(-1), 'Resultat -500,00 kr');
+  assert.ok(notes.length >= 1 && notes.every((n) => /^Resultat [a-zåäö]{3} -?[0-9 ]+,[0-9]{2} kr$/.test(n)), notes.join('|'));
+  assert.equal(notes.at(-1), 'Resultat dec -500,00 kr');
+  await notesAtOwnGroup(chart);
   // Verktygstipset visar båda serierna och resultatet.
   await groups.nth(10).locator('a.zb-chart__bar').first().focus();
   const tip = chart.locator('.zb-chart__tooltip');
   await tip.filter({ hasText: 'November' }).waitFor();
   assert.match(text(await tip.innerText()), /1 600,00 kr Intäkter 1 000,00 kr Kostnader 600,00 kr Resultat/);
 
+  // Också i 390 px står den senaste etiketten vid sin egen grupp.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForFunction(() => document.querySelector('figure[aria-label="Intäkter och kostnader per månad i år"] svg')
+    .getAttribute('viewBox').split(' ')[2] < 400);
+  await notesAtOwnGroup(chart);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await groups.nth(10).locator('a.zb-chart__bar').nth(1).click();
   await page.locator('.zb-exp__body[data-state="ok"]').waitFor();
   assert.equal(await page.evaluate(() => location.hash), '#/kostnader?m=2026-11');
@@ -583,6 +621,33 @@ test('översikt: utan Drive visas Anslut Drive och inget resultatbelopp, resten 
   assert.equal(text(await headers.page.locator('.zb-dash__drive').first().innerText()), 'Fliken Kostnader saknar rubrikerna: Momssats.');
   await noResult(headers.page);
   for (const a of [app, unset, noClient, failing, headers]) assert.deepEqual(a.errors, []);
+});
+
+test('översikt: ett oväntat fel vid läsningen eller ritningen visar Något gick fel och Försök igen', async (t) => {
+  const failed = async (app) => {
+    await costsReady(app.page, 'failed');
+    const boxes = app.page.locator('.zb-dash__drive');
+    assert.equal(await boxes.count(), 2);
+    assert.equal(text(await boxes.first().innerText()), 'Något gick fel. Försök igen. Försök igen');
+    assert.equal(await app.page.getByText('Läser kostnader från Drive…').count(), 0);
+    assert.doesNotMatch(await app.page.locator('.zb-dash').innerText(), /Resultat/);
+    assert.match(await cardText(app.page, 'Denna vecka'), /13,5 h/);
+  };
+  // Drive svarar med en fil utan namn: kontrollerna i loadExpenses kastar något annat än ett GoogleError.
+  let broken = true;
+  const reading = await open(t, {
+    drive: 'connected',
+    googleDrive: () => ({ json: { files: broken ? [{ id: 'FiL_009-iiiiiiii', name: null, mimeType: 'application/pdf' }] : [] } }),
+  });
+  await failed(reading);
+  broken = false;
+  await reading.page.locator('.zb-dash__drive').first().getByRole('button', { name: 'Försök igen' }).click();
+  await costsReady(reading.page);
+  // Ett belopp som inte går att visa: ritningen kastar, och rutan ersätter Läser kostnader.
+  const huge = invoice(105, 1, 'paid', 100000, { invoice_date: '2026-11-02', paid_date: '2026-11-03', amount_ex_vat_ore: 2 ** 53 });
+  const drawing = await open(t, { drive: 'connected', invoices: [...INVOICES, huge] });
+  await failed(drawing);
+  for (const app of [reading, drawing]) assert.deepEqual(app.errors, []);
 });
 
 test('översikt: Drive läses efter att databasens del ritats', async (t) => {

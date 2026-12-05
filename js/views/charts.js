@@ -66,9 +66,10 @@ const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
  * Ett stapeldiagram med en eller två serier, staplade eller grupperade.
  * - bars: [{ label, tick?, href, segments: [{ value, series, href?, ariaLabel? }], note?, noteValue? }], där label
  *   är stapelns namn ("Vecka 47"), tick den korta texten under stapeln (annars label) och href dit stapeln länkar.
- *   note är en direktetikett över stapeln eller gruppen ("Resultat 600,00 kr") och noteValue värdet bakom den,
+ *   note är en direktetikett över stapeln eller gruppen ("Resultat nov 600,00 kr") och noteValue värdet bakom den,
  *   som står i verktygstipset och tabellvyn under rubriken noteLabel. Får inte alla etiketter plats glesas de ut
- *   som etiketterna under staplarna; den senaste står alltid.
+ *   som etiketterna under staplarna; den senaste står alltid. En etikett kan bli bredare än sin grupp, så den bör
+ *   själv säga vilken stapel den hör till ("Resultat dec 600,00 kr").
  * - series: [{ key, label, cssVar }] nerifrån och upp (staplat) eller från vänster (grupperat). cssVar är färgens
  *   variabel, t.ex. '--zb-chart-billed'.
  * - layout: 'stacked' (standard) staplar serierna på varandra, 'grouped' ställer dem bredvid varandra. Grupperat
@@ -282,25 +283,47 @@ export function barChart({
       const distance = slot * Math.abs(last - highest);
       if (distance > (textWidth(formatValue(totals[highest])) + textWidth(formatValue(totals[last]))) / 2 + 8) labelled.push(highest);
     }
-    /** Platsen för en etikett över stapel i: över alla staplar den sträcker sig över, så att en högre granne inte skär igenom texten. */
+    /** Platsen för summan över stapel i: över alla staplar den sträcker sig över, så att en högre granne inte skär igenom texten. */
     const labelAt = (i, content) => {
       const half = textWidth(content) / 2;
       const cx = clamp(left + slot * (i + 0.5), left + half, w - RIGHT - half);
       const under = barTop.filter((_, j) => Math.abs(left + slot * (j + 0.5) - cx) < half + markWidth / 2 + 2);
       return { x: cx, y: Math.min(...under) - 6, 'text-anchor': 'middle' };
     };
-    // Etiketterna glesas ut med jämna steg från den senaste, och en etikett som ändå skulle krocka med sin högra
-    // granne (när kanten trycker in den) hoppas över.
+    // Etiketterna glesas ut med jämna steg från den senaste. En etikett står centrerad över sin grupp; når den
+    // utanför diagrammet ligger den i stället kant i kant med gruppens högra (eller vänstra) sida, så att den hålls
+    // vid sin egen grupp. En etikett som ändå skulle krocka med sin högra granne hoppas över.
+    const noteAt = (i, content) => {
+      const width = textWidth(content);
+      const centre = left + slot * (i + 0.5);
+      let x = centre;
+      let anchor = 'middle';
+      let from = centre - width / 2;
+      if (from + width > w - RIGHT) {
+        x = centre + markWidth / 2;
+        anchor = 'end';
+        from = x - width;
+      } else if (from < left) {
+        x = centre - markWidth / 2;
+        anchor = 'start';
+        from = x;
+      }
+      const to = from + width;
+      const under = barTop.filter((_, j) => {
+        const c = left + slot * (j + 0.5);
+        return c + markWidth / 2 + 2 > from && c - markWidth / 2 - 2 < to;
+      });
+      return { attrs: { x, y: Math.min(...under) - 6, 'text-anchor': anchor }, from, to };
+    };
     const noteEvery = Math.max(1, Math.ceil((Math.max(...bars.map((b) => textWidth(b.note ?? ''))) + 8) / slot));
     const notes = [];
     let leftmost = Infinity;
     for (let i = last; i >= 0; i -= noteEvery) {
       if (bars[i].note == null) continue;
-      const place = labelAt(i, bars[i].note);
-      const half = textWidth(bars[i].note) / 2;
-      if (place.x + half + 8 > leftmost) continue;
-      leftmost = place.x - half;
-      notes.unshift(svg('text', { class: 'zb-chart__note', ...place }, bars[i].note));
+      const place = noteAt(i, bars[i].note);
+      if (place.to + 8 > leftmost) continue;
+      leftmost = place.from;
+      notes.unshift(svg('text', { class: 'zb-chart__note', ...place.attrs }, bars[i].note));
     }
     const values = svg('g', { 'aria-hidden': 'true' }, hasNotes ? notes
       : grouped ? [] : labelled.filter((i) => totals[i] > 0).map((i) => {

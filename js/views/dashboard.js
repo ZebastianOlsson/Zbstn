@@ -76,8 +76,14 @@ export async function render(el, { api, google, today }) {
     }
     if (!costs.isConnected) return;
     if (result.status === 'ok') {
-      drawCosts(holders, invoices, result.rows, today);
-    } else {
+      try {
+        drawCosts(holders, invoices, result.rows, today);
+      } catch (err) {
+        console.error('Kostnaderna gick inte att visa', err);
+        result = { status: 'failed' };
+      }
+    }
+    if (result.status !== 'ok') {
       const box = (alert) => h('div', { class: 'zb-card zb-dash__drive' }, driveState(result, {
         google, reload: () => readCosts(holders, invoices), connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
       }));
@@ -117,9 +123,10 @@ function drawCosts({ costs, chart }, invoices, rows, today) {
     noteLabel: 'Resultat', unit: 100, width: holder.clientWidth,
     bars: resultByMonth(invoices, rows, today).map((m) => {
       const name = monthName(Number(m.month.slice(5, 7)));
+      const tick = name.slice(0, 3);
       return {
-        label: capitalize(name), tick: name.slice(0, 3),
-        note: `Resultat ${formatKronor(m.resultOre)}`, noteValue: m.resultOre,
+        // Etiketten är bredare än månadens grupp och kan hamna över grannen, så den säger själv vilken månad det är.
+        label: capitalize(name), tick, note: `Resultat ${tick} ${formatKronor(m.resultOre)}`, noteValue: m.resultOre,
         segments: [
           { series: REVENUE.key, value: m.revenueOre, href: `#/fakturor?fakturamanad=${m.month}` },
           { series: COSTS.key, value: m.costOre, href: `#/kostnader?m=${m.month}` },
