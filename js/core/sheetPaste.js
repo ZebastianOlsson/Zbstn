@@ -1,4 +1,5 @@
 // Inklistrade rader från kalkylarket (Google Sheets eller Excel, tabbseparerat) till samma form som parseDiary.
+import { serialDateToIso } from './format.js';
 import { FLAG, newDayBuilder, buildDay, addNoteLine, newSection } from './diary.js';
 
 const COLUMN_NAMES = ['datum', 'kund', 'timmar', 'anteckningar', 'status'];
@@ -99,7 +100,15 @@ export function looksLikeSheetPaste(text) {
  * @returns {{sections: import('./diary.js').Section[], sheet: true, missingStatus: boolean}}
  */
 export function parseSheetPaste(text) {
-  const rows = parseTsv(text);
+  return parseSheetRows(parseTsv(text));
+}
+
+/**
+ * Samma som parseSheetPaste men för redan uppdelade rader (rubrikraden först om den finns).
+ * @param {string[][]} rows
+ * @returns {{sections: import('./diary.js').Section[], sheet: true, missingStatus: boolean}}
+ */
+export function parseSheetRows(rows) {
   const start = findStart(rows);
   const sections = [];
   if (!start) return { sections, sheet: true, missingStatus: false };
@@ -142,4 +151,33 @@ export function parseSheetPaste(text) {
     section.days.push(day);
   }
   return { sections, sheet: true, missingStatus };
+}
+
+export const DIARY_REQUIRED_HEADERS = Object.freeze(['Datum', 'Kund', 'Timmar']);
+
+// Ett tal i Datum blir ÅÅÅÅ-MM-DD (utanför gränserna blir det text och visas som ogiltigt datum), andra tal text.
+function cellText(value, isDate) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number') return (isDate && serialDateToIso(value)) || String(value);
+  return '';
+}
+
+/**
+ * Cellvärden från fliken Dagbok i Google Sheets (values[0] är rubrikraden) till samma form som parseSheetRows.
+ * Saknas en obligatorisk rubrik ges missingHeaders och inga sektioner.
+ * @param {unknown[][]} values
+ * @returns {{sections: import('./diary.js').Section[], sheet: true, missingStatus: boolean, missingHeaders: string[]}}
+ */
+export function parseSheetValues(values) {
+  const header = Array.isArray(values?.[0]) ? values[0] : [];
+  const names = header.map((cell) => (typeof cell === 'string' ? norm(cell) : ''));
+  const missingHeaders = DIARY_REQUIRED_HEADERS.filter((name) => !names.includes(name.toLowerCase()));
+  if (missingHeaders.length > 0) return { sections: [], sheet: true, missingStatus: false, missingHeaders };
+
+  const dateColumn = names.indexOf('datum');
+  const rows = values.map((line, r) => {
+    const cells = Array.isArray(line) ? line : [];
+    return Array.from(cells, (value, c) => cellText(value, r > 0 && c === dateColumn));
+  });
+  return { ...parseSheetRows(rows), missingHeaders: [] };
 }

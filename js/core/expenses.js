@@ -1,7 +1,7 @@
 // Kostnader från arkets flik Kostnader: tolkning, kontroller, kvittomatchning och summor.
 // Pengar är heltal i öre. Inget här läser från nätet eller webbläsaren.
 import { divRound } from './math.js';
-import { parseKronor, parseIsoDate, addDays } from './format.js';
+import { parseKronor, parseIsoDate, serialDateToIso } from './format.js';
 
 export const REQUIRED_HEADERS = ['Datum', 'Leverantör', 'Belopp inkl. moms', 'Momssats'];
 export const NO_CATEGORY = 'Utan kategori';
@@ -41,7 +41,6 @@ export const FLAG_TEXT = {
 const MAX_ORE = 10_000_000_000; // 100 000 000 kr, som parseKronor
 const VAT_RATES = [25, 12, 6, 0];
 const VAT_TOLERANCE_ORE = 100;
-const MAX_SERIAL_DATE = 2958465; // 9999-12-31
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
 const RECEIPT_FLAGS = [EXPENSE_FLAG.no_receipt, EXPENSE_FLAG.receipt_not_found,
   EXPENSE_FLAG.receipt_ambiguous, EXPENSE_FLAG.future_date];
@@ -93,9 +92,8 @@ export function suggestedVatOre(amountInclOre, vatRate) {
 
 function parseDate(cell) {
   if (typeof cell === 'number') {
-    const serial = Math.floor(cell);
-    if (!Number.isFinite(serial) || serial < 1 || serial > MAX_SERIAL_DATE) return null;
-    return parseIsoDate(addDays('1899-12-30', serial));
+    const iso = serialDateToIso(cell);
+    return iso === null ? null : parseIsoDate(iso);
   }
   return typeof cell === 'string' ? parseIsoDate(cell) : null;
 }

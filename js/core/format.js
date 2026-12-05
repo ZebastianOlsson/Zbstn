@@ -128,6 +128,15 @@ export function todayIso(now = new Date()) {
   return toIso(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
 
+export const MAX_SERIAL_DATE = 2958465; // 9999-12-31
+
+/** Serienummer från ett kalkylark (dag 1 = 1899-12-31) till ÅÅÅÅ-MM-DD, eller null utanför 1 till MAX_SERIAL_DATE. */
+export function serialDateToIso(n) {
+  const serial = Math.floor(n);
+  if (!Number.isFinite(serial) || serial < 1 || serial > MAX_SERIAL_DATE) return null;
+  return addDays('1899-12-30', serial);
+}
+
 export function addDays(iso, n) {
   const [y, m, d] = splitIso(iso);
   const date = utcDate(y, m, d + n);

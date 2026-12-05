@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLAG } from '../../js/core/diary.js';
 import { parseDiary } from '../../js/core/diary.js';
-import { parseTsv, looksLikeSheetPaste, parseSheetPaste } from '../../js/core/sheetPaste.js';
+import { parseTsv, looksLikeSheetPaste, parseSheetPaste, parseSheetRows, parseSheetValues, DIARY_REQUIRED_HEADERS } from '../../js/core/sheetPaste.js';
+import { addDays } from '../../js/core/format.js';
 
 const HEADER = 'Kund\tDatum\tMånad\tTimmar\tBelopp exkl. moms (kr)\tAnteckningar';
 const rowOf = (...cells) => cells.join('\t');
@@ -198,4 +199,71 @@ test('missingStatus: rubrik utan Status, rader som inte når kolumn E, och med S
   assert.equal(parseSheetPaste('2026-09-01\tKund AB\t4\t- a').missingStatus, true);
   assert.equal(parseSheetPaste('2026-09-01\tKund AB\t4\t- a\t').missingStatus, false);
   assert.equal(parseSheetPaste('Datum\tKund\tTimmar\tStatus\n2026-09-01\tKund AB\t4\t').missingStatus, false);
+});
+
+// ---- parseSheetRows och parseSheetValues ----
+
+const VALUE_HEADER = ['Kund', 'Datum', 'Månad', 'Vecka', 'Timmar', 'Belopp exkl. moms (kr)', 'Anteckningar', 'Status'];
+const daysOf = (result) => result.sections.flatMap((s) => s.days);
+
+test('parseSheetRows ger samma resultat som parseSheetPaste', () => {
+  const text = [HEADER, rowOf('Exempelkunden AB', '2026-11-03', 'november', '7,5', '', '- a\n- b')].join('\n');
+  assert.deepEqual(parseSheetRows(parseTsv(text)), parseSheetPaste(text));
+});
+
+test('parseSheetValues: serienummer blir datum, även med decimaler', () => {
+  const expected = addDays('1899-12-30', 46000);
+  for (const serial of [46000, 46000.75]) {
+    const result = parseSheetValues([VALUE_HEADER, ['Exempelkunden AB', serial, '', '', 7.5, '', '', '']]);
+    assert.equal(daysOf(result)[0].date, expected);
+  }
+});
+
+test('parseSheetValues: textdatum, timmar, tomma celler och anteckningar', () => {
+  const result = parseSheetValues([VALUE_HEADER,
+    ['Exempelkunden AB', '2026-11-03', 'november', 45, 7.5, 1234, '- a\n- b', null],
+    ['Exempelkunden AB', '2026-11-04', '', '', 4, '', '', '']]);
+  assert.equal(result.sheet, true);
+  assert.deepEqual(result.missingHeaders, []);
+  const [d1, d2] = daysOf(result);
+  assert.equal(d1.date, '2026-11-03');
+  assert.equal(d1.minutes, 450);
+  assert.equal(d1.notes.length, 2);
+  assert.equal(d2.minutes, 240);
+  assert.equal(d2.notes.length, 0);
+  assert.equal(result.missingStatus, false);
+});
+
+test('parseSheetValues: tom cell och null blir tom text', () => {
+  const result = parseSheetValues([['Datum', 'Kund', 'Timmar'], [null, '', undefined]]);
+  assert.deepEqual(result.sections, []);
+  const second = parseSheetValues([['Datum', 'Kund', 'Timmar'], ['2026-11-03', null, '']]);
+  assert.equal(daysOf(second)[0].minutes, null);
+  assert.equal(second.sections[0].customerName, null);
+});
+
+test('parseSheetValues: tal utanför datumgränserna blir text och visas som ogiltigt datum', () => {
+  const result = parseSheetValues([['Datum', 'Kund', 'Timmar'], [0, 'Kund B', 4], [3000000, 'Kund B', 4]]);
+  const days = daysOf(result);
+  assert.equal(days.length, 2);
+  assert.equal(days[0].date, null);
+  assert.equal(days[0].dateText, '0');
+  assert.equal(days[1].dateText, '3000000');
+});
+
+test('parseSheetValues: saknad rubrik ger missingHeaders och inga sektioner', () => {
+  const result = parseSheetValues([['Datum', 'Kund'], ['2026-11-03', 'Kund B']]);
+  assert.deepEqual(result, { sections: [], sheet: true, missingStatus: false, missingHeaders: ['Timmar'] });
+  assert.deepEqual(parseSheetValues([]).missingHeaders, DIARY_REQUIRED_HEADERS);
+});
+
+test('parseSheetValues: rubriker jämförs utan skiftläge och blanksteg', () => {
+  const result = parseSheetValues([[' DATUM ', 'kund', ' Timmar'], ['2026-11-03', 'Kund B', 4]]);
+  assert.deepEqual(result.missingHeaders, []);
+  assert.equal(daysOf(result)[0].minutes, 240);
+});
+
+test('parseSheetValues: Status Fakturerad ger flaggan', () => {
+  const result = parseSheetValues([VALUE_HEADER, ['Kund B', '2026-11-03', '', '', 4, '', '', 'Fakturerad']]);
+  assert.ok(daysOf(result)[0].parseFlags.includes(FLAG.SHEET_SAYS_INVOICED));
 });
