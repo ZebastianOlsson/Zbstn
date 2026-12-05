@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.js';
+import { FAKE_GOOGLE_TOKEN } from './google.js';
 
 const NOW = '2026-12-03T10:00:00Z';
 const NETWORK = 'Kunde inte nå databasen. Kontrollera uppkopplingen och försök igen.';
@@ -677,4 +678,176 @@ test('kalkylark: bara rubrikrad ger ett eget felmeddelande', async (t) => {
   await page.getByLabel('Klistra in dagboken').fill('Datum\tKund\tTimmar\tAnteckningar');
   await page.getByRole('button', { name: 'Förhandsgranska' }).click();
   await page.getByText('Inga rader med datum hittades i det inklistrade.').waitFor();
+});
+
+// ---- Hämta från Dagbok (Drive) ----
+
+const SHEET_ID = 'AbC_123-xyzAbC_123-xyz';
+const DRIVE_HEADER = ['Datum', 'Kund', 'Timmar', 'Anteckningar', 'Status'];
+const serial = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86_400_000);
+const sheetRow = (date, customer, hours, notes = '- arbete') => [serial(date), customer, hours, notes, ''];
+const appEntry = (date, minutes, name = 'Exempelbolaget AB') => ({
+  date, minutes, project_id: 20, projects: { customers: { name } },
+});
+const DRIVE_VALUES = [
+  DRIVE_HEADER,
+  sheetRow('2026-11-02', 'Exempelbolaget AB', 6),
+  sheetRow('2026-11-03', 'Exempelbolaget AB', 8),
+  sheetRow('2026-11-04', 'Exempelbolaget AB', 4),
+];
+const FETCHED = 'Hämta från Dagbok';
+
+/** Öppnar Import med Drive. entries: appens tid (visas både som befintlig tid och i dagboksjämförelsen). */
+async function openDrive(t, {
+  values = DRIVE_VALUES, entries = [appEntry('2026-11-03', 480)], settings = { google_sheet_id: SHEET_ID, receipts_folder_id: null },
+  connected = true, hash = '#/tid/import', sheets, rpc, viewport, googleClientId,
+} = {}) {
+  const db = fakeDb({ entries, rpc });
+  const app = await openApp({
+    hash, now: NOW, googleClientId,
+    google: { sheets: sheets ?? (() => ({ json: { values } })) },
+    routes: [
+      { path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/, reply: () => ({ json: [settings] }) },
+      { path: /^\/rest\/v1\/time_entries\?select=date,minutes,projects\(customers\(name\)\)&/, reply: () => ({ json: entries }) },
+      ...db.routes,
+    ],
+  });
+  t.after(app.close);
+  if (viewport) await app.page.setViewportSize(viewport);
+  if (connected) {
+    await app.page.evaluate(([token, expiresAt]) => sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt })),
+      [FAKE_GOOGLE_TOKEN, new Date(NOW).getTime() + 3600_000]);
+    await app.page.reload();
+  }
+  await app.page.getByRole('heading', { name: 'Importera dagbok' }).waitFor();
+  return app;
+}
+const fetchButton = (page) => page.getByRole('button', { name: FETCHED });
+const sheetCalls = (app) => app.google.requests.filter((r) => r.host === 'sheets.googleapis.com');
+
+test('Hämta från Dagbok: nya dagar går till förhandsgranskningen och importeras', async (t) => {
+  const app = await openDrive(t);
+  const { page } = app;
+  await fetchButton(page).click();
+  await page.getByText('2 nya dagar i dagboken · 1 finns redan i appen').waitFor();
+  const sec = section(page, 'Exempelbolaget AB · november 2026');
+  assert.equal(await sec.locator('tbody tr').count(), 2);
+  assert.equal(await sec.getByLabel('Kund').inputValue(), '2');
+  assert.equal(await page.getByText('Texten har ändrats').count(), 0);
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Visa november 2026 i Tid' }).waitFor();
+  const [call] = rpcCalls(app);
+  assert.deepEqual(call.body.p_sections.flatMap((s) => s.days.map((d) => d.date)), ['2026-11-02', '2026-11-04']);
+  assert.equal(call.body.p_source_text, 'Dagbok från Drive');
+  assert.deepEqual(app.errors, []);
+});
+
+test('Hämta från Dagbok: en ny dag i singular', async (t) => {
+  const { page } = await openDrive(t, { entries: [appEntry('2026-11-03', 480), appEntry('2026-11-04', 240)] });
+  await fetchButton(page).click();
+  await page.getByText('1 ny dag i dagboken · 2 finns redan i appen').waitFor();
+});
+
+test('Hämta från Dagbok: dagar som skiljer sig visas i en tabell', async (t) => {
+  const values = [DRIVE_HEADER, sheetRow('2026-11-03', 'Exempelbolaget AB', 7.5), sheetRow('2026-11-04', 'Exempelbolaget AB', 4)];
+  const { page } = await openDrive(t, { values });
+  await fetchButton(page).click();
+  await page.getByRole('heading', { name: 'Skiljer sig från appen' }).waitFor();
+  const cells = await page.locator('.zb-import__diff tbody tr').first().locator('td').allInnerTexts();
+  assert.deepEqual(cells, ['2026-11-03', 'Exempelbolaget AB', '8 h', '7,5 h']);
+  assert.equal(await page.getByText('false', { exact: true }).count(), 0);
+  assert.deepEqual(await page.locator('.zb-import__diff thead th').allInnerTexts().then((a) => a.map((s) => s.toLowerCase())),
+    ['datum', 'kund', 'i appen', 'i arket']);
+});
+
+test('Hämta från Dagbok: ogiltiga timmar i arket visas som text', async (t) => {
+  const values = [DRIVE_HEADER, sheetRow('2026-11-03', 'Exempelbolaget AB', 'x')];
+  const { page } = await openDrive(t, { values });
+  await fetchButton(page).click();
+  await page.getByRole('cell', { name: 'ogiltiga timmar' }).waitFor();
+});
+
+test('Hämta från Dagbok: inga nya dagar ger ett meddelande och ingen förhandsgranskning', async (t) => {
+  const values = [DRIVE_HEADER, sheetRow('2026-11-03', 'Exempelbolaget AB', 8)];
+  const { page } = await openDrive(t, { values });
+  await fetchButton(page).click();
+  await page.getByText('Alla dagar i dagboken finns redan i appen.').waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Importera' }).count(), 0);
+});
+
+test('Hämta från Dagbok: inget kalkylark ger ingen läsning och en länk till Inställningar', async (t) => {
+  const app = await openDrive(t, { settings: { google_sheet_id: null, receipts_folder_id: 'FoL_456-uvwFoL_456-uvw' } });
+  const { page } = app;
+  await fetchButton(page).click();
+  await page.getByText('Välj kalkylarket med fliken Dagbok i').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Inställningar' }).first().getAttribute('href'), '#/installningar');
+  assert.equal(await page.getByText('kvittomappen').count(), 0);
+  assert.equal(sheetCalls(app).length, 0);
+});
+
+test('Hämta från Dagbok: inte ansluten ger Anslut Drive och hämtar efter anslutningen', async (t) => {
+  const app = await openDrive(t, { connected: false });
+  const { page } = app;
+  await fetchButton(page).click();
+  await page.getByText('Anslut Drive för att hämta dagboken.').waitFor();
+  await page.getByRole('button', { name: 'Anslut Drive' }).click();
+  await page.getByText('2 nya dagar i dagboken · 1 finns redan i appen').waitFor();
+  assert.equal(await section(page, 'Exempelbolaget AB · november 2026').locator('tbody tr').count(), 2);
+});
+
+test('Hämta från Dagbok: 401 ger Anslut Drive igen och saknad rubrik ett eget meddelande', async (t) => {
+  const denied = await openDrive(t, { sheets: () => ({ status: 401, json: { error: { message: 'x' } } }) });
+  await fetchButton(denied.page).click();
+  await denied.page.getByRole('button', { name: 'Anslut Drive' }).waitFor();
+  assert.equal(await denied.page.getByText('Anslut Drive igen.').count() > 0, true);
+
+  const values = [['Datum', 'Kund'], ['x', 'y']];
+  const missing = await openDrive(t, { values });
+  await fetchButton(missing.page).click();
+  await missing.page.getByText('Fliken Dagbok saknar rubrikerna: Timmar. Rubrikerna ska stå på första raden.').waitFor();
+});
+
+test('Hämta från Dagbok: ett fel som inte kommer från Google ger "Något gick fel" och knappen släpps', async (t) => {
+  const app = await openDrive(t);
+  const { page } = app;
+  await page.route('**/rest/v1/time_entries?select=date,minutes*', (route) => route.abort('failed'));
+  await fetchButton(page).click();
+  await page.getByText('Något gick fel. Försök igen.').waitFor();
+  assert.equal(await fetchButton(page).isEnabled(), true);
+});
+
+test('Hämta från Dagbok: länken från Översikt hämtar direkt', async (t) => {
+  const app = await openDrive(t, { hash: '#/tid/import?hamta=1' });
+  await app.page.getByText('2 nya dagar i dagboken · 1 finns redan i appen').waitFor();
+  assert.equal(rpcCalls(app).length, 0);
+});
+
+test('Hämta från Dagbok: ändrad text blockerar inte, och inklistrad text ersätter hämtningen', async (t) => {
+  const app = await openDrive(t);
+  const { page } = app;
+  await fetchButton(page).click();
+  await section(page, 'Exempelbolaget AB · november 2026').waitFor();
+  await page.getByLabel('Klistra in dagboken').fill('något annat');
+  assert.equal(await page.getByText('Texten har ändrats').count(), 0);
+  assert.equal(await importButton(page).isEnabled(), true);
+
+  await page.getByLabel('Klistra in dagboken').fill('2026-10-05\tExempelbolaget AB\t6\t- a');
+  await page.getByRole('button', { name: 'Förhandsgranska' }).click();
+  await section(page, 'Exempelbolaget AB · oktober 2026').waitFor();
+  assert.equal(await page.getByText('Texten har ändrats').count(), 0);
+  await page.getByLabel('Klistra in dagboken').fill('ändrad');
+  await page.getByText('Texten har ändrats').waitFor();
+});
+
+test('Hämta från Dagbok: efter en import visas dagarna som befintliga', async (t) => {
+  const entries = [appEntry('2026-11-03', 480)];
+  const app = await openDrive(t, { entries, rpc: () => { entries.push(appEntry('2026-11-02', 360), appEntry('2026-11-04', 240)); } });
+  const { page } = app;
+  await fetchButton(page).click();
+  await importButton(page).waitFor();
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Visa november 2026 i Tid' }).waitFor();
+  await fetchButton(page).click();
+  await page.getByText('Alla dagar i dagboken finns redan i appen.').waitFor();
+  assert.equal(await page.getByText('3 finns redan i appen').count(), 1);
 });

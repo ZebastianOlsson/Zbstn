@@ -6,7 +6,7 @@ import { GoogleError } from './google.js';
 export const EXPENSE_TAB = 'Kostnader';
 
 /** Id:na från company_settings. Kolumnerna kan saknas (03_drive.sql är inte körd): då är inget inställt. */
-async function driveIds(api) {
+export async function driveIds(api) {
   try {
     const [row] = await api.select('company_settings', 'select=google_sheet_id,receipts_folder_id');
     return { sheetId: row?.google_sheet_id ?? null, folderId: row?.receipts_folder_id ?? null };

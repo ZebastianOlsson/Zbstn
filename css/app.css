@@ -359,6 +359,35 @@ a { color: var(--zb-green); }
 .zb-import { display: grid; gap: 1.5rem; max-width: 1100px; }
 .zb-import__paste { padding: 1.25rem; }
 .zb-import__paste textarea { min-height: 14rem; font-size: var(--zb-size-small); }
+.zb-import__drive { padding: 1.25rem; display: grid; gap: 1rem; min-width: 0; }
+.zb-import__drive > h2 { margin: 0; color: var(--zb-heading); }
+.zb-import__drive p,
+.zb-import__drive .zb-form__actions { margin: 0; }
+.zb-import__drive p:empty { display: none; }
+.zb-import__drivebody { display: grid; gap: 1rem; min-width: 0; }
+.zb-import__drivebody:empty { display: none; }
+.zb-import__drivebody h3 { margin: 0 0 0.5rem; color: var(--zb-heading); }
+.zb-import__diff { width: 100%; border-collapse: collapse; font-size: var(--zb-size-small); }
+.zb-import__diff th {
+  font-weight: 600;
+  font-size: var(--zb-size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--zb-text-muted);
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 2px solid var(--zb-green);
+  white-space: nowrap;
+}
+.zb-import__diff td { padding: 0.5rem; border-top: 1px solid var(--zb-border); }
+.zb-import__diff .zb-num { text-align: right; }
+.zb-import__diff td:first-child { white-space: nowrap; }
+.zb-import__diff td { overflow-wrap: anywhere; }
+.zb-import__diff td:last-child { white-space: normal; }
+@media (max-width: 599.98px) {
+  .zb-import__diff th, .zb-import__diff td { padding-left: 0.3rem; padding-right: 0.3rem; }
+  .zb-import__diff th { letter-spacing: 0.02em; }
+}
 .zb-import__hint { margin: 0; color: var(--zb-text-muted); }
 
 .zb-import__done {

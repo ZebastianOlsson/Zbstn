@@ -9,8 +9,10 @@ import {
   needsProject, isBlocked, importTotals, defaultProjectId,
 } from '../core/importCheck.js';
 import { serializeNotes } from '../core/notes.js';
-import { monthName } from '../core/format.js';
+import { monthName, formatHours } from '../core/format.js';
 import { looksLikeSheetPaste, parseSheetPaste } from '../core/sheetPaste.js';
+import { loadDiary } from '../diaryData.js';
+import { driveState } from './driveState.js';
 
 const DEFAULT_PROJECT = 'Löpande';
 const NO_DAYS = 'Hittade inga dagar att importera. Varje dag ska börja med ett datum, t.ex. 2026-10-01.';
@@ -23,6 +25,11 @@ const DISCARD_OPTIONS = { confirmText: 'Läs in på nytt', cancelText: 'Behåll 
 const SHEET_HINT = 'Du kan också klistra in rader från kalkylarket (Datum, Kund, Timmar, Anteckningar och Status).';
 const NO_SHEET_ROWS = 'Inga rader med datum hittades i det inklistrade.';
 const STATUS_MISSING = 'Kolumnen Status saknades – kontrollera själv att ingen dag redan är fakturerad.';
+const DRIVE_SOURCE = 'Dagbok från Drive'; // source_text för dagar som hämtats från arket i stället för klistrats in
+const NO_NEW_DAYS = 'Alla dagar i dagboken finns redan i appen.';
+const FETCH_FAILED = 'Något gick fel. Försök igen.';
+const NOT_CONFIGURED = 'Välj kalkylarket med fliken Dagbok i ';
+const plural = (n, one, many) => (n === 1 ? one : many);
 const needsTarget = (what) => `Välj kund och projekt för ${what}.`;
 
 /** Texten i rutan. Ligger kvar i modulen när sidan ritas om (t.ex. efter en ny inloggning) tills den importerats. */
@@ -72,12 +79,13 @@ function sectionTitle(sp) {
   return parts.length > 0 ? parts.join(' · ') : 'Utan rubrik';
 }
 
-/** ctx = { api, setLeaveGuard, today } */
-export async function render(el, { api, setLeaveGuard, today }) {
+/** ctx = { api, google, setLeaveGuard, today, params } */
+export async function render(el, { api, google, setLeaveGuard, today, params = {} }) {
   /**
    * Förhandsgranskningen, eller null.
-   * { text, parsed, customers, projects, targets[s] = { name, canCreate, choice, projectId }, ticks, pinned, edited,
+   * { text, fromDrive, parsed, customers, projects, targets[s] = { name, canCreate, choice, projectId }, ticks, pinned, edited,
    *   result (validateImport), existing: Set('datum|projekt'), range: { from, to } | null, checked: Set(datum), stale }
+   * fromDrive: dagarna hämtades från Dagbok i Drive; text är då DRIVE_SOURCE och jämförs inte med rutan.
    * stale: ett anrop till import_diary gick inte fram, så existing hämtas på nytt för alla datum innan nästa försök.
    * pinned: rader vars kryss satts av sidan när en ändring gav fel på en medtagen rad (se editDay).
    */
@@ -94,8 +102,76 @@ export async function render(el, { api, setLeaveGuard, today }) {
     field('Klistra in dagboken', textarea),
     h('p', { class: 'zb-small zb-import__hint' }, SHEET_HINT),
     h('div', { class: 'zb-form__actions' }, previewButton));
+  const fetchButton = h('button', { type: 'button', class: 'zb-btn zb-btn--primary', onclick: () => fetchDiary() }, 'Hämta från Dagbok');
+  const driveSummary = h('p', { class: 'zb-import__summary', role: 'status' });
+  const driveBody = h('div', { class: 'zb-import__drivebody' });
+  const driveCard = h('section', { class: 'zb-card zb-import__drive', 'aria-label': 'Hämta från Dagbok' },
+    h('h2', { class: 'zb-h3' }, 'Dagbok i Drive'),
+    h('div', { class: 'zb-form__actions' }, fetchButton),
+    driveSummary, driveBody);
   const done = h('p', { class: 'zb-import__done', role: 'status', hidden: true });
   const box = h('div', { class: 'zb-import__previewbox' });
+
+  // ---- Hämta från Dagbok ----
+
+  const differsTable = (differs) => h('div', { class: 'zb-import__tablewrap' },
+    h('h3', { class: 'zb-h3' }, 'Skiljer sig från appen'),
+    h('table', { class: 'zb-import__diff' },
+      h('thead', {}, h('tr', {},
+        ['Datum', 'Kund', 'I appen', 'I arket'].map((name, i) => h('th', { scope: 'col', class: i >= 2 ? 'zb-num' : null }, name)))),
+      h('tbody', {}, differs.map((d) => h('tr', {},
+        h('td', {}, d.date), h('td', {}, d.customerName),
+        h('td', { class: 'zb-num' }, formatHours(d.appMinutes)),
+        h('td', { class: 'zb-num' }, d.sheetMinutes === null ? 'ogiltiga timmar' : formatHours(d.sheetMinutes)))))));
+
+  function summaryText({ newCount, existingCount }) {
+    return `${newCount} ${plural(newCount, 'ny dag', 'nya dagar')} i dagboken · ${existingCount} finns redan i appen`;
+  }
+
+  /** Läser dagboken och visar läget i kortet. Nya dagar går till samma förhandsgranskning som inklistrad text. */
+  async function fetchDiary() {
+    if (fetchButton.disabled || fetchButton.hasAttribute('aria-busy')) return;
+    const settle = (result) => {
+      driveSummary.textContent = '';
+      driveBody.replaceChildren(driveState(result, {
+        google, reload: fetchDiary, connectText: 'Anslut Drive för att hämta dagboken.', tab: 'Dagbok', notConfiguredText: NOT_CONFIGURED,
+      }));
+    };
+    let next = null;
+    let result;
+    setLocked(true);
+    try {
+      result = await busy(fetchButton, async () => {
+        const loaded = await loadDiary(api, google);
+        if (loaded.status !== 'ok') return loaded;
+        if (loaded.newCount > 0 && !(preview?.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS)))) {
+          next = await loadPreview(DRIVE_SOURCE, loaded.parsed, true);
+        }
+        return loaded;
+      }, 'Hämtar…');
+    } catch {
+      return void settle({ status: 'failed' });
+    } finally {
+      setLocked(false);
+    }
+    if (result.status !== 'ok') return void settle(result);
+
+    driveSummary.textContent = summaryText(result);
+    driveBody.replaceChildren(...[
+      result.newCount === 0 && h('p', { class: 'zb-body' }, NO_NEW_DAYS),
+      result.differs.length > 0 && differsTable(result.differs),
+    ].filter(Boolean));
+    if (next) {
+      preview = next;
+      done.hidden = true;
+      drawPreview();
+    } else if (result.newCount === 0 && preview?.fromDrive) {
+      if (preview.edited && !(await confirmDialog(DISCARD_QUESTION, DISCARD_OPTIONS))) return;
+      preview = null;
+      view = null;
+      box.replaceChildren();
+    }
+  }
 
   // ---- Förhandsgranska ----
 
@@ -110,7 +186,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
     let next;
     setLocked(true);
     try {
-      next = await busy(previewButton, () => loadPreview(text, parsed), 'Läser in…');
+      next = await busy(previewButton, () => loadPreview(text, parsed, false), 'Läser in…');
     } catch (err) {
       return void showError(pasteForm, errorText(err));
     } finally {
@@ -122,7 +198,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
   }
 
   /** Hämtar kunder, projekt och befintlig tid för textens datum och bygger förhandsgranskningen. */
-  async function loadPreview(text, parsed) {
+  async function loadPreview(text, parsed, fromDrive) {
     const dates = parsed.sections.flatMap((s) => s.days.map((d) => d.date)).filter(Boolean).sort();
     const range = dates.length > 0 ? { from: dates[0], to: dates.at(-1) } : null;
     const [customers, projects, existing] = await Promise.all([
@@ -131,7 +207,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
       range ? loadExisting(range.from, range.to) : new Set(),
     ]);
     const p = {
-      text, parsed, customers, projects, ticks: new Map(), pinned: new Set(), edited: false, result: null,
+      text, fromDrive, parsed, customers, projects, ticks: new Map(), pinned: new Set(), edited: false, result: null,
       existing, range, checked: new Set(), stale: false,
     };
     p.targets = parsed.sections.map((section) => initialTarget(p, section));
@@ -388,7 +464,7 @@ export async function render(el, { api, setLeaveGuard, today }) {
   function blockedReason(p, totals) {
     const want = wanted(p);
     const hasTargetFn = sectionHasTarget(p);
-    if (p.text !== textarea.value) return TEXT_CHANGED;
+    if (!p.fromDrive && p.text !== textarea.value) return TEXT_CHANGED;
     if (isBlocked(p.result, want, hasTargetFn)) {
       if (p.result.sections.some((sp) => sp.rows.some((r) => want(r) && hasError(r)))) return FIX_ERRORS;
       const missing = p.result.sections.find((sp) => needsProject(sp, want, hasTargetFn(sp.sectionIndex)));
@@ -458,6 +534,8 @@ export async function render(el, { api, setLeaveGuard, today }) {
     preview = null;
     view = null;
     box.replaceChildren();
+    driveSummary.textContent = '';
+    driveBody.replaceChildren();
     draft.text = '';
     textarea.value = '';
     const [year, month] = first.split('-');
@@ -470,9 +548,11 @@ export async function render(el, { api, setLeaveGuard, today }) {
   function setLocked(locked) {
     textarea.readOnly = locked;
     previewButton.disabled = locked;
+    if (!fetchButton.hasAttribute('aria-busy')) fetchButton.disabled = locked;
     if (view) view.fieldset.disabled = locked;
   }
 
   setLeaveGuard(() => preview !== null || textarea.value.trim() !== '');
-  el.replaceChildren(h('div', { class: 'zb-import' }, h('h1', { class: 'zb-h2' }, 'Importera dagbok'), pasteForm, done, box));
+  el.replaceChildren(h('div', { class: 'zb-import' }, h('h1', { class: 'zb-h2' }, 'Importera dagbok'), driveCard, pasteForm, done, box));
+  if (params.hamta === '1') fetchDiary();
 }
