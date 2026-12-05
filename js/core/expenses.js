@@ -11,6 +11,7 @@ export const EXPENSE_FLAG = {
   invalid_amount: 'invalid_amount',
   invalid_vat_rate: 'invalid_vat_rate',
   vat_too_large: 'vat_too_large',
+  invalid_vat: 'invalid_vat',
   no_receipt: 'no_receipt',
   receipt_not_found: 'receipt_not_found',
   receipt_ambiguous: 'receipt_ambiguous',
@@ -23,6 +24,7 @@ export const FLAG_TEXT = {
   invalid_amount: { severity: 'error', label: 'Belopp saknas', message: 'Belopp saknas, är inte ett tal eller är 0.' },
   invalid_vat_rate: { severity: 'error', label: 'Fel momssats', message: 'Momssatsen ska vara 25, 12, 6 eller 0.' },
   vat_too_large: { severity: 'error', label: 'Fel moms', message: 'Momsen är större än beloppet eller har fel tecken.' },
+  invalid_vat: { severity: 'error', label: 'Ogiltig moms', message: 'Momsen är inte ett tal.' },
   no_receipt: { severity: 'warning', label: 'Kvitto saknas', message: 'Kolumnen Kvitto är tom.' },
   receipt_not_found: {
     severity: 'warning', label: 'Kvittot hittas inte',
@@ -36,11 +38,13 @@ export const FLAG_TEXT = {
   future_date: { severity: 'warning', label: 'Framtida datum', message: 'Datumet ligger efter idag.' },
 };
 
+const MAX_ORE = 10_000_000_000; // 100 000 000 kr, som parseKronor
 const VAT_RATES = [25, 12, 6, 0];
 const VAT_TOLERANCE_ORE = 100;
 const MAX_SERIAL_DATE = 2958465; // 9999-12-31
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
-const RECEIPT_FLAGS = ['no_receipt', 'receipt_not_found', 'receipt_ambiguous', 'future_date'];
+const RECEIPT_FLAGS = [EXPENSE_FLAG.no_receipt, EXPENSE_FLAG.receipt_not_found,
+  EXPENSE_FLAG.receipt_ambiguous, EXPENSE_FLAG.future_date];
 
 // ---- Celler ----
 
@@ -56,7 +60,7 @@ function numberToOre(value) {
   const digits = fraction.padEnd(3, '0');
   let ore = Number(whole) * 100 + Number(digits.slice(0, 2));
   if (digits[2] >= '5') ore += 1;
-  if (!Number.isSafeInteger(ore)) return null;
+  if (!Number.isSafeInteger(ore) || ore > MAX_ORE) return null;
   return sign && ore !== 0 ? -ore : ore;
 }
 
@@ -124,14 +128,14 @@ export function parseExpenseSheet(values) {
 function parseRow(rowNumber, cell) {
   const flags = [];
   const date = parseDate(cell('Datum'));
-  if (date === null) flags.push('invalid_date');
+  if (date === null) flags.push(EXPENSE_FLAG.invalid_date);
 
   const amountInclOre = kronorToOre(cell('Belopp inkl. moms'));
-  if (amountInclOre === null || amountInclOre === 0) flags.push('invalid_amount');
+  if (amountInclOre === null || amountInclOre === 0) flags.push(EXPENSE_FLAG.invalid_amount);
   const amount = amountInclOre === 0 ? null : amountInclOre;
 
   const vatRate = parseVatRate(cell('Momssats'));
-  if (vatRate === null) flags.push('invalid_vat_rate');
+  if (vatRate === null) flags.push(EXPENSE_FLAG.invalid_vat_rate);
 
   const vatGiven = !isEmpty(cell('Moms'));
   const suggested = amount !== null && vatRate !== null ? suggestedVatOre(amount, vatRate) : null;
@@ -140,9 +144,9 @@ function parseRow(rowNumber, cell) {
     vatOre = kronorToOre(cell('Moms'));
     const fits = vatOre !== null && amount !== null
       && (amount > 0 ? vatOre >= 0 && vatOre <= amount : vatOre <= 0 && vatOre >= amount);
-    // En moms som inte går att tolka kan inte räknas med, så den flaggas som fel moms.
-    if (vatOre === null || (amount !== null && !fits)) flags.push('vat_too_large');
-    else if (suggested !== null && Math.abs(vatOre - suggested) > VAT_TOLERANCE_ORE) flags.push('vat_differs');
+    if (vatOre === null) flags.push(EXPENSE_FLAG.invalid_vat);
+    else if (amount !== null && !fits) flags.push(EXPENSE_FLAG.vat_too_large);
+    else if (suggested !== null && Math.abs(vatOre - suggested) > VAT_TOLERANCE_ORE) flags.push(EXPENSE_FLAG.vat_differs);
   } else {
     vatOre = suggested;
   }
@@ -151,7 +155,7 @@ function parseRow(rowNumber, cell) {
     rowNumber,
     date,
     supplier: text(cell('Leverantör')),
-    amountInclOre: amountInclOre === null ? null : amountInclOre,
+    amountInclOre,
     vatRate,
     vatOre,
     vatGiven,
@@ -196,18 +200,18 @@ export function checkExpenses(rows, files, today) {
     const flags = row.flags.filter((code) => !RECEIPT_FLAGS.includes(code));
     let receiptMatches = [];
     if (row.receipt === '') {
-      flags.push('no_receipt');
+      flags.push(EXPENSE_FLAG.no_receipt);
     } else {
       const key = nameKey(row.receipt);
       const id = parseDriveId(row.receipt);
       receiptMatches = keyed
         .filter((k) => k.key === key || k.bare === key || (id !== null && k.file.id === id))
         .map((k) => k.file);
-      if (receiptMatches.length === 0) flags.push('receipt_not_found');
-      if (receiptMatches.length > 1) flags.push('receipt_ambiguous');
+      if (receiptMatches.length === 0) flags.push(EXPENSE_FLAG.receipt_not_found);
+      if (receiptMatches.length > 1) flags.push(EXPENSE_FLAG.receipt_ambiguous);
     }
     receiptMatches.forEach((f) => pointedAt.add(f));
-    if (row.date !== null && row.date > today) flags.push('future_date');
+    if (row.date !== null && row.date > today) flags.push(EXPENSE_FLAG.future_date);
     return { ...row, flags, receiptFile: receiptMatches[0] ?? null, receiptMatches };
   });
 

@@ -13,7 +13,7 @@ test('intäkt per månad räknar utfärdade, betalda och kreditfakturor på fakt
     inv('issued', '2026-11-30', 100000),
     inv('paid', '2026-12-01', 200000),
     inv('issued', '2026-12-02', 50000, { is_credited: true }),
-    inv('issued', '2026-12-03', -50000, { is_credit_note: true }),
+    inv('issued', '2026-12-03', -30000, { is_credit_note: true }),
     inv('draft', null, 999999),
     inv('draft', '2026-12-04', 999999),
     inv('paid', '2025-12-04', 777777),
@@ -21,7 +21,7 @@ test('intäkt per månad räknar utfärdade, betalda och kreditfakturor på fakt
   const months = resultByMonth(invoices, [], '2026-12-05');
   assert.equal(months.length, 12);
   assert.equal(months[10].revenueOre, 100000);
-  assert.equal(months[11].revenueOre, 200000);
+  assert.equal(months[11].revenueOre, 200000 + 50000 - 30000);
   assert.equal(months[0].revenueOre, 0);
   assert.deepEqual(months[0], { month: '2026-01', revenueOre: 0, costOre: 0, resultOre: 0 });
 });

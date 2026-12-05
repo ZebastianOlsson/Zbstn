@@ -145,15 +145,27 @@ test('ifylld moms 0 vid 25 % godtas men ger vat_differs', () => {
 });
 
 test('moms större än beloppet eller med annat tecken ger vat_too_large', () => {
-  for (const v of [150, -20, 'abc']) {
+  for (const v of [150, -20]) {
     const row = one('2026-12-01', 'A', 100, 25, v);
     assert.deepEqual(row.flags, ['vat_too_large'], String(v));
     assert.equal(isCounted(row), false);
   }
-  assert.equal(one('2026-12-01', 'A', 100, 25, 'abc').vatOre, null);
-  assert.equal(one('2026-12-01', 'A', 100, 25, 'abc').exVatOre, null);
+});
+
+test('moms som inte är ett tal eller är orimligt stor ger invalid_vat', () => {
+  for (const v of ['abc', true, 12345678901234]) {
+    const row = one('2026-12-01', 'A', 100, 25, v);
+    assert.deepEqual(row.flags, ['invalid_vat'], String(v));
+    assert.equal(row.vatOre, null);
+    assert.equal(row.exVatOre, null);
+    assert.equal(isCounted(row), false);
+  }
+  assert.equal(FLAG_TEXT.invalid_vat.label, 'Ogiltig moms');
+});
+
+test('moms större än beloppet: fler fall', () => {
   assert.deepEqual(one('2026-12-01', 'A', -100, 25, 20).flags, ['vat_too_large']);
-  assert.deepEqual(one('2026-12-01', 'A', 100, 25, 100).flags.includes('vat_too_large'), false);
+  assert.equal(one('2026-12-01', 'A', 100, 25, 100).flags.includes('vat_too_large'), false);
 });
 
 test('negativt belopp (återbetalning) räknas med negativ moms', () => {
@@ -175,6 +187,16 @@ test('helt tom rad hoppas över men radnumren följer arket', () => {
     ['2026-12-02', 'B', 100, 25],
   );
   assert.deepEqual(rows.map((r) => r.rowNumber), [2, 5]);
+});
+
+test('stora tal kastar inte: 14 siffror ger invalid_amount', () => {
+  for (const v of [12345678901234, 3.7e12, 100000001]) {
+    const row = one('2026-12-01', 'A', v, 25);
+    assert.deepEqual(row.flags, ['invalid_amount'], String(v));
+    assert.equal(row.amountInclOre, null);
+  }
+  assert.equal(one('2026-12-01', 'A', 100000000, 25).amountInclOre, 10000000000);
+  assert.equal(kronorToOre(12345678901234), null);
 });
 
 test('rader kortare än rubrikraden: saknade celler är tomma; indata muteras inte', () => {
