@@ -15,11 +15,13 @@ const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const GOOGLE_TYPE_PREFIX = 'application/vnd.google-apps.';
 const MAX_DEPTH = 5; // undermappar som läses under kvittomappen
 const MARGIN_MS = 60_000; // en token som går ut inom en minut räknas som utgången
+const POPUP_ERRORS = new Set(['popup_closed', 'popup_failed_to_open']);
 
 const MESSAGES = {
   not_connected: 'Anslut Drive för att se kostnader.',
   expired: 'Anslut Drive igen.',
   denied: 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.',
+  popup: 'Google-fönstret stängdes eller blockerades. Försök igen.',
   not_found: 'Arket eller mappen hittades inte. Kontrollera länkarna i Inställningar.',
   missing_tab: 'Fliken Kostnader finns inte i arket.',
   unreachable: 'Det gick inte att nå Google Drive.',
@@ -129,23 +131,32 @@ export function createGoogle({
           storage.setItem(STORAGE_KEY, JSON.stringify({ accessToken: response.access_token, expiresAt: now() + seconds * 1000 }));
           resolve();
         },
-        error_callback: () => reject(new GoogleError('denied')), // fönstret stängdes eller gick inte att öppna
+        // Fönstret stängdes eller blockerades: popup. Andra fel innan ägaren svarat: denied.
+        error_callback: (error) => reject(new GoogleError(POPUP_ERRORS.has(error?.type) ? 'popup' : 'denied')),
       });
       client.requestAccessToken();
     });
   }
 
-  /** Ska anropas från ett klick. Svarar när token är sparad; kastar GoogleError ('denied' eller 'unreachable'). */
+  /** Ska anropas från ett klick. Svarar när token är sparad; kastar GoogleError ('denied', 'popup' eller 'unreachable'). */
   function connect() {
     if (!isConfigured()) return Promise.reject(new GoogleError('not_connected'));
     if (gis) return requestToken(gis);
     return loadOnce().then(requestToken);
   }
 
+  /**
+   * Tar bort token direkt och återkallar den sedan hos Google, så att den inte går att använda ens om den
+   * kopierats. Skriptet laddas vid behov (t.ex. efter en omladdning). Svarar alltid utan fel: går Google
+   * inte att nå är token ändå borta här.
+   */
   function disconnect() {
     const token = stored();
     storage.removeItem(STORAGE_KEY);
-    if (token && gis?.accounts?.oauth2?.revoke) gis.accounts.oauth2.revoke(token.accessToken, () => {});
+    if (!token || !isConfigured()) return Promise.resolve();
+    return loadOnce()
+      .then((loaded) => loaded.accounts.oauth2.revoke(token.accessToken, () => {}))
+      .catch(() => {});
   }
 
   // ---- Läsning ----

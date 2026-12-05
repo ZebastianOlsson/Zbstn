@@ -97,19 +97,23 @@ test('connect anropar requestAccessToken direkt när skriptet redan är laddat',
   await pending;
 });
 
-test('stängt fönster, nekat godkännande och för få behörigheter ger denied', async () => {
+test('stängt eller blockerat fönster ger popup; nekat godkännande och för få behörigheter ger denied', async () => {
+  const denied = ['denied', 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.'];
+  const popup = ['popup', 'Google-fönstret stängdes eller blockerades. Försök igen.'];
   const cases = [
-    (config) => config.error_callback({ type: 'popup_closed' }),
-    (config) => config.callback({ error: 'access_denied' }),
-    (config) => config.callback({ access_token: 'x', expires_in: 3600,
-      scope: 'https://www.googleapis.com/auth/spreadsheets.readonly' }),
+    [(config) => config.error_callback({ type: 'popup_closed' }), popup],
+    [(config) => config.error_callback({ type: 'popup_failed_to_open' }), popup],
+    [(config) => config.error_callback({ type: 'unknown' }), denied],
+    [(config) => config.callback({ error: 'access_denied' }), denied],
+    [(config) => config.callback({ access_token: 'x', expires_in: 3600,
+      scope: 'https://www.googleapis.com/auth/spreadsheets.readonly' }), denied],
   ];
-  for (const reply of cases) {
+  for (const [reply, [code, message]] of cases) {
     const { google, storage } = setup({ stored: null, gis: fakeGis(reply) });
     await assert.rejects(google.connect(), (err) => {
       assert.ok(err instanceof GoogleError);
-      assert.equal(err.code, 'denied');
-      assert.equal(err.message, 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.');
+      assert.equal(err.code, code);
+      assert.equal(err.message, message);
       return true;
     });
     assert.equal(storage.getItem(KEY), null);
@@ -129,18 +133,43 @@ test('skript som inte går att ladda ger unreachable, och nästa försök laddar
   assert.equal(loads, 2);
 });
 
-test('disconnect tar bort token och återkallar den när skriptet är laddat', async () => {
+test('disconnect tar bort token och återkallar den hos Google', async () => {
   const gis = fakeGis(grant);
   const { google, storage } = setup({ stored: null, gis });
   await google.connect();
-  google.disconnect();
+  await google.disconnect();
   assert.equal(storage.getItem(KEY), null);
   assert.equal(google.isConnected(), false);
   assert.deepEqual(gis.revoked, ['test-google-token']);
-  // Utan laddat skript tas bara token bort.
-  const other = setup({ gis: fakeGis(grant) });
-  other.google.disconnect();
-  assert.equal(other.storage.getItem(KEY), null);
+  assert.equal(gis.loads, 1);
+});
+
+test('disconnect efter omladdning laddar skriptet och återkallar token', async () => {
+  const gis = fakeGis(grant);
+  const { google, storage } = setup({ gis }); // token sparad, skriptet inte laddat
+  const pending = google.disconnect();
+  assert.equal(storage.getItem(KEY), null); // borta direkt, utan att vänta på nätet
+  await pending;
+  assert.equal(gis.loads, 1);
+  assert.deepEqual(gis.revoked, ['test-google-token']);
+});
+
+test('disconnect när skriptet inte går att ladda tar ändå bort token och kastar inte', async (t) => {
+  quietConsole(t);
+  const storage = memoryStorage({ [KEY]: token() });
+  const google = createGoogle({
+    clientId: CLIENT_ID, storage, now: () => NOW, loadGis: async () => { throw new Error('nät'); },
+  });
+  await google.disconnect();
+  assert.equal(storage.getItem(KEY), null);
+});
+
+test('disconnect utan token återkallar ingenting', async () => {
+  const gis = fakeGis(grant);
+  const { google } = setup({ stored: null, gis });
+  await google.disconnect();
+  assert.equal(gis.loads, 0);
+  assert.deepEqual(gis.revoked, []);
 });
 
 test('readSheet skickar Bearer-token och rätt parametrar', async () => {

@@ -235,6 +235,7 @@ function start() {
     if (layout) layout.reminder.hidden = !backupDue(event.detail.lastBackupAt, todayIso());
   });
   api.onSignedOut(({ voluntary }) => {
+    google.disconnect(); // Drive-token ska inte överleva en utloggning, frivillig eller inte
     // Logga ut, eller ingen sida att behålla: inloggningssidan.
     if (voluntary || !layout) {
       closeSignInOverlay();

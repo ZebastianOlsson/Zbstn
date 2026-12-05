@@ -53,7 +53,8 @@ export function driveTree(folders) {
 /**
  * options (kan också ändras på det returnerade objektet under testet):
  * - token: svaret till inloggningens callback (standard access_token 'test-google-token', expires_in 3600 och
- *   båda behörigheterna), t.ex. { error: 'access_denied' }, eller 'popup_closed' för ett stängt fönster.
+ *   båda behörigheterna), t.ex. { error: 'access_denied' }, eller en sträng som blir error_callback({ type }):
+ *   'popup_closed' (stängt fönster) eller 'popup_failed_to_open' (blockerat fönster).
  * - sheets(req) och drive(req): svar { status = 200, json } på anrop till Sheets och Drive. Kastar de avbryts
  *   anropet som ett nätfel. Standard: tom flik och tom mapp.
  * requests: varje anrop till Google, { method, url, host, path, headers }.
@@ -96,7 +97,7 @@ export function createFakeGoogle({ token, sheets, drive } = {}) {
       return route.fulfill({ status: 200, headers: { 'Content-Type': 'text/javascript' }, body: GIS_SCRIPT });
     }
     if (url.hostname === 'accounts.google.com' && url.pathname === '/fake/token') {
-      const body = fake.token === 'popup_closed' ? { popupError: 'popup_closed' } : { response: fake.token };
+      const body = typeof fake.token === 'string' ? { popupError: fake.token } : { response: fake.token };
       return reply(route, () => ({ json: body }), req);
     }
     if (url.hostname === 'oauth2.googleapis.com' && url.pathname === '/revoke') {

@@ -43,23 +43,41 @@ const PAYMENT_FIELDS = [
 
 const DRIVE_GUIDE = 'https://github.com/ZebastianOlsson/Zbstn/blob/main/docs/google-drive.md';
 const NOT_DRIVE = 'Det ser inte ut som en länk till Google Drive.';
-// Fälten i kortet Google Drive. Id:t sparas; fältet visar en länk byggd av id:t.
+const DRIVE_NOT_INSTALLED = 'Kör supabase/03_drive.sql i Supabase för att kunna spara Drive-länkarna.';
+// Ett id utan länk måste vara minst så här långt: Drives id:n är längre, vanliga ord är kortare.
+const MIN_BARE_ID = 25;
+// Fälten i kortet Google Drive. Id:t sparas; fältet visar en länk byggd av id:t. wrongKind känner igen en länk
+// till den andra sortens fil.
 const DRIVE_FIELDS = [
-  { column: 'google_sheet_id', label: 'Länk till kalkylarket', link: (id) => `https://docs.google.com/spreadsheets/d/${id}/edit` },
-  { column: 'receipts_folder_id', label: 'Länk till kvittomappen', link: (id) => `https://drive.google.com/drive/folders/${id}` },
+  {
+    column: 'google_sheet_id', label: 'Länk till kalkylarket', link: (id) => `https://docs.google.com/spreadsheets/d/${id}/edit`,
+    wrongKind: /\/folders\//, wrongText: 'Det här är en länk till en mapp, inte ett kalkylark.',
+  },
+  {
+    column: 'receipts_folder_id', label: 'Länk till kvittomappen', link: (id) => `https://drive.google.com/drive/folders/${id}`,
+    wrongKind: /\/spreadsheets\//, wrongText: 'Det här är en länk till ett kalkylark, inte en mapp.',
+  },
 ];
 
 const COLUMNS = ['default_hourly_rate_ore', 'last_backup_at', ...COMPANY_FIELDS.map((f) => f.column),
-  ...PAYMENT_FIELDS.map((f) => f.column), 'next_invoice_number', ...DRIVE_FIELDS.map((f) => f.column)];
+  ...PAYMENT_FIELDS.map((f) => f.column), 'next_invoice_number'];
+// Läses för sig, så att resten av sidan fungerar innan 03_drive.sql har körts.
+const DRIVE_COLUMNS = DRIVE_FIELDS.map((f) => f.column);
 
 const backupText = (lastBackupAt) => (lastBackupAt ? `Senaste kopian: ${localDateOf(lastBackupAt)}` : NO_BACKUP);
 
 /** ctx = { api, google, setLeaveGuard, today } */
 export async function render(el, { api, google, setLeaveGuard, today }) {
   el.replaceChildren(h('h1', { class: 'zb-h2' }, 'Inställningar'));
-  const [[settings], numbered] = await Promise.all([
+  const [[settings], numbered, driveIds] = await Promise.all([
     api.selectAll('company_settings', `select=${COLUMNS.join(',')}&order=owner_id`),
     api.select('invoices', 'select=id&number=not.is.null&limit=1'),
+    api.select('company_settings', `select=${DRIVE_COLUMNS.join(',')}`).then(
+      (rows) => rows[0] ?? {},
+      (err) => {
+        console.error('Drive-länkarna kunde inte läsas', err);
+        return null;
+      }),
   ]);
   const values = settings ?? {};
   // Varje kort lägger till en funktion som svarar true när kortet har osparade ändringar.
@@ -72,7 +90,7 @@ export async function render(el, { api, google, setLeaveGuard, today }) {
     card('installningar-betalning', 'Betalning', 'Så betalar kunden. Fyll i clearing- och kontonummer, bankgiro eller IBAN och BIC.',
       payment, number),
     rateCard(api, unsaved, values.default_hourly_rate_ore ?? null),
-    driveCard(api, google, unsaved, values),
+    driveCard(api, google, unsaved, driveIds),
     backupCard(api, today, values.last_backup_at ?? null));
   setLeaveGuard(() => unsaved.some((isUnsaved) => isUnsaved()));
 }
@@ -235,8 +253,22 @@ function rateCard(api, unsaved, savedRate) {
 }
 
 /**
+ * Fältets innehåll som Drive-id: { id } (null för ett tomt fält) eller { error } med meningen att visa.
+ * En länk till fel sorts fil nekas, och ett id utan länk måste vara minst MIN_BARE_ID tecken.
+ */
+function readDriveField(f, text) {
+  const value = text.trim();
+  if (value === '') return { id: null };
+  if (f.wrongKind.test(value)) return { error: f.wrongText };
+  const id = parseDriveId(value);
+  if (id === null || (id === value && id.length < MIN_BARE_ID)) return { error: NOT_DRIVE };
+  return { id };
+}
+
+/**
  * Google Drive: anslutningen (Anslut Drive / Koppla från) och länkarna till kalkylarket och kvittomappen.
  * Länkarna sparas som Drive-id:n i company_settings. Ett tomt fält sparas som null.
+ * values: de sparade id:na, eller null när de inte gick att läsa (03_drive.sql är inte körd).
  */
 function driveCard(api, google, unsaved, values) {
   const connection = h('div', { class: 'zb-settings__connection', 'aria-live': 'polite' });
@@ -271,6 +303,14 @@ function driveCard(api, google, unsaved, values) {
     return button;
   }
 
+  const section = (...parts) => h('section', { class: 'zb-card zb-settings__card', 'aria-labelledby': 'installningar-drive-rubrik' },
+    h('h2', { class: 'zb-h3', id: 'installningar-drive-rubrik' }, 'Google Drive'),
+    h('p', { class: 'zb-body' },
+      'Appen läser kostnaderna i kalkylarkets flik Kostnader och kvittona i kvittomappen. Den kan bara läsa, aldrig ändra något i din Drive.'),
+    connection, ...parts);
+  showConnection();
+  if (!values) return section(h('p', { class: 'zb-body zb-settings__note' }, DRIVE_NOT_INSTALLED));
+
   const fieldLink = (f, id) => (id ? f.link(id) : '');
   const items = DRIVE_FIELDS.map((f) => {
     const id = `installningar-${f.column}-${nextId++}`;
@@ -278,8 +318,6 @@ function driveCard(api, google, unsaved, values) {
       value: fieldLink(f, values[f.column] ?? null) });
     return { f, input, el: h('div', { class: 'zb-field' }, h('label', { for: id }, f.label), input) };
   });
-  // Fältets id: null när fältet är tomt och undefined när texten inte går att tolka.
-  const read = (input) => (input.value.trim() === '' ? null : parseDriveId(input.value) ?? undefined);
   let saved = Object.fromEntries(items.map(({ f }) => [f.column, values[f.column] ?? null]));
 
   const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Spara');
@@ -288,8 +326,10 @@ function driveCard(api, google, unsaved, values) {
     event.preventDefault();
     clearError(form);
     status.textContent = '';
-    const row = Object.fromEntries(items.map(({ f, input }) => [f.column, read(input)]));
-    if (Object.values(row).includes(undefined)) return void showError(form, NOT_DRIVE);
+    const read = items.map(({ f, input }) => readDriveField(f, input.value));
+    const failed = read.find((r) => r.error);
+    if (failed) return void showError(form, failed.error);
+    const row = Object.fromEntries(items.map(({ f }, i) => [f.column, read[i].id]));
     const sent = items.map(({ input }) => input.value);
     let rows;
     try {
@@ -306,14 +346,8 @@ function driveCard(api, google, unsaved, values) {
   h('div', { class: 'zb-settings__fields' }, items.map((item) => item.el)),
   h('div', { class: 'zb-form__actions' }, button),
   status);
-  unsaved.push(() => items.some(({ f, input }) => read(input) !== saved[f.column]));
-
-  showConnection();
-  return h('section', { class: 'zb-card zb-settings__card', 'aria-labelledby': 'installningar-drive-rubrik' },
-    h('h2', { class: 'zb-h3', id: 'installningar-drive-rubrik' }, 'Google Drive'),
-    h('p', { class: 'zb-body' },
-      'Appen läser kostnaderna i kalkylarkets flik Kostnader och kvittona i kvittomappen. Den kan bara läsa, aldrig ändra något i din Drive.'),
-    connection, form);
+  unsaved.push(() => items.some(({ f, input }) => readDriveField(f, input.value).id !== saved[f.column]));
+  return section(form);
 }
 
 function backupCard(api, today, lastBackupAt) {

@@ -106,6 +106,22 @@ test('Logga ut visar inloggningen och raderar sessionen', async (t) => {
   assert.deepEqual(app.errors, []);
 });
 
+test('Logga ut tar bort och återkallar Drive-token', async (t) => {
+  const app = await openApp({ now: NOW, hash: '#/installningar' });
+  t.after(app.close);
+  const { page } = app;
+  const drive = page.getByRole('region', { name: 'Google Drive' });
+  await drive.getByRole('button', { name: 'Anslut Drive' }).click();
+  await drive.getByText('Drive är ansluten').waitFor();
+  assert.notEqual(await page.evaluate(() => sessionStorage.getItem('zb.google')), null);
+  await page.getByRole('button', { name: 'Logga ut' }).click();
+  await page.getByRole('button', { name: 'Logga in' }).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('zb.google')), null);
+  const revoke = await waitFor(() => app.google.requests.find((r) => r.host === 'oauth2.googleapis.com'));
+  assert.equal(new URL(revoke.url).searchParams.get('token'), 'test-google-token');
+  assert.deepEqual(app.errors, []);
+});
+
 test('mobilbredd: navigeringen ligger längst ned', async (t) => {
   const app = await openApp({ now: NOW });
   t.after(app.close);
