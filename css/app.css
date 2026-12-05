@@ -843,3 +843,34 @@ a { color: var(--zb-green); }
   .zb-dash__value { font-size: 1.3rem; }
   .zb-dash__cardtitle { font-size: 0.6875rem; letter-spacing: 0.1em; }
 }
+
+/* ---------- Kostnader (js/views/expenses.js; tabellerna delar mönstret med Per kund på Översikt) ---------- */
+
+.zb-exp__toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; }
+.zb-exp__toolbar .zb-field { width: 12rem; }
+.zb-exp__body { display: grid; gap: 2rem; min-width: 0; }
+.zb-exp__loading,
+.zb-exp__count,
+.zb-exp__filter { margin: 0; }
+.zb-exp__summary { display: grid; gap: 0.75rem; }
+.zb-exp__state { display: grid; gap: 0.75rem; justify-items: start; }
+.zb-exp__state p,
+.zb-exp__failure:empty { margin: 0; }
+.zb-exp__failure { display: grid; }
+.zb-exp__fixlist { list-style: none; margin: 0; padding: 0; display: grid; }
+.zb-exp__fixlist li { padding: 0.5rem 0; border-top: 1px solid var(--zb-border); font-size: var(--zb-size-small); overflow-wrap: anywhere; }
+.zb-exp__fixlist li:first-child { border-top: 2px solid var(--zb-green); }
+.zb-exp__flags { margin-top: 0.25rem; }
+.zb-exp .zb-flag { margin: 0 0.25rem 0.25rem 0; }
+.zb-exp__table td { overflow-wrap: anywhere; }
+.zb-exp__table td.zb-num { overflow-wrap: normal; }
+.zb-exp__receipt { min-width: 9rem; }
+/* Fel: raden överstryks, men etiketten (inline-block) ligger kvar läsbar. */
+.zb-exp__row--error .zb-exp__val { text-decoration: line-through; }
+
+@media (max-width: 599.98px) {
+  .zb-exp__toolbar .zb-field { width: calc(50% - 0.5rem); }
+  .zb-exp__body { gap: 1.5rem; }
+  .zb-exp__table td[data-label="Leverantör"],
+  .zb-exp__table td[data-label="Kvitto"] { grid-column: 1 / -1; }
+}
