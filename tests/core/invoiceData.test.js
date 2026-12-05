@@ -44,6 +44,25 @@ test('filterInvoices filtrerar på kund, med id som text eller tal', () => {
   assert.deepEqual(ids(filterInvoices(ROWS, { status: 'all', customerId: null }, TODAY)).length, 8);
 });
 
+test('filterInvoices revenuePeriod: år och månad, utkast utesluts, kreditfakturor ingår, status och kund ignoreras', () => {
+  const rows = [
+    row(1, { invoice_date: '2026-11-10' }), // utkast med datum: ingen intäkt
+    row(2, { number: 7, status: 'issued', invoice_date: '2026-11-03', due_date: '2026-11-04', customer_id: 2 }), // förfallen
+    row(3, { number: 6, status: 'paid', invoice_date: '2026-11-30', is_credited: true }),
+    row(4, { number: 8, status: 'issued', invoice_date: '2026-11-15', is_credit_note: true }),
+    row(5, { number: 5, status: 'paid', invoice_date: '2026-10-31' }),
+    row(6, { number: 4, status: 'paid', invoice_date: '2025-11-20' }),
+    row(7, { number: 9, status: 'issued', invoice_date: null }),
+  ];
+  assert.deepEqual(ids(filterInvoices(rows, { revenuePeriod: '2026-11' }, TODAY)), [2, 3, 4]);
+  assert.deepEqual(ids(filterInvoices(rows, { revenuePeriod: '2026' }, TODAY)), [2, 3, 4, 5]);
+  // Status och kund gäller inte medan intäktsfiltret är aktivt.
+  assert.deepEqual(ids(filterInvoices(rows, { revenuePeriod: '2026-11', status: 'draft', customerId: 2 }, TODAY)), [2, 3, 4]);
+  // Tomt eller null: vanligt urval.
+  assert.deepEqual(ids(filterInvoices(rows, { revenuePeriod: '', status: 'draft' }, TODAY)), [1]);
+  assert.deepEqual(ids(filterInvoices(rows, { revenuePeriod: null, status: 'all' }, TODAY)).length, 7);
+});
+
 test('pdfFileName och pdfPath', () => {
   assert.equal(pdfFileName({ id: 11, number: 7, status: 'issued', is_credit_note: false }), 'Faktura-7.pdf');
   assert.equal(pdfFileName({ id: 12, number: 8, status: 'issued', is_credit_note: true }), 'Kreditfaktura-8.pdf');

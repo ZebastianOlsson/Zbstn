@@ -1,7 +1,7 @@
 // Fakturor från databasen: urval i listan, filnamn, underlaget för fakturans dokument och PDF:en som sparas.
 // Allt som läses här kommer direkt från databasen. Belopp räknas aldrig om, utom förhandssumman för en ny faktura.
 import { ApiError, MESSAGES } from './api.js';
-import { displayStatus, lineAmount, invoiceTotals } from './core/invoice.js';
+import { displayStatus, lineAmount, invoiceTotals, countsAsRevenue } from './core/invoice.js';
 import { buildInvoiceDocument } from './core/invoiceDocument.js';
 import { countsAsPaidIn } from './core/dashboard.js';
 
@@ -19,12 +19,14 @@ const STATUS_GROUPS = {
 /**
  * Rader från invoice_list som passar filtret. status 'all' eller okänt värde tar med alla, och customerId
  * (tal eller text) tomt eller null tar med alla kunder. paidYear (ÅÅÅÅ) tar bara med det som räknas in i Betalt i
- * år (countsAsPaidIn); tomt eller null tar med alla. Ordningen behålls.
+ * år (countsAsPaidIn); tomt eller null tar med alla. revenuePeriod (ÅÅÅÅ eller ÅÅÅÅ-MM) tar exakt med det som
+ * räknas som intäkt i perioden (countsAsRevenue), och då gäller varken status eller kund. Ordningen behålls.
  * @param {object[]} rows
- * @param {{ status?: string, customerId?: number|string|null, paidYear?: string|null }} filter
+ * @param {{ status?: string, customerId?: number|string|null, paidYear?: string|null, revenuePeriod?: string|null }} filter
  * @param {string} today ÅÅÅÅ-MM-DD, för förfallna
  */
-export function filterInvoices(rows, { status = 'all', customerId = null, paidYear = null } = {}, today) {
+export function filterInvoices(rows, { status = 'all', customerId = null, paidYear = null, revenuePeriod = null } = {}, today) {
+  if (revenuePeriod) return rows.filter((r) => countsAsRevenue(r, revenuePeriod));
   const statuses = STATUS_GROUPS[status] ?? null;
   const customer = customerId == null || customerId === '' ? null : String(customerId);
   return rows.filter((r) => (statuses === null || statuses.includes(displayStatus(r, today)))

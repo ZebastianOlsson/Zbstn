@@ -4,6 +4,7 @@ import { openApp, TEST_SESSION } from './harness.js';
 import { lineAmount, invoiceTotals } from '../../js/core/invoice.js';
 import { dashboardCards } from '../../js/core/dashboard.js';
 import { formatKronor } from '../../js/core/format.js';
+import { resultByMonth } from '../../js/core/result.js';
 
 const NOW = '2026-12-03T10:00:00Z';
 const USER = TEST_SESSION.userId;
@@ -1021,5 +1022,95 @@ test('fakturor: betald går före status och kund i adressen, och byte av Status
   await page.locator('.zb-invoices[data-state="ready"][data-filter="all|2"]').waitFor();
   assert.equal(await page.evaluate(() => location.hash), '#/fakturor?kund=2');
   assert.equal(await page.locator('.zb-invoices__paidline').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+// ---- Filter i adressen: fakturaar=ÅÅÅÅ och fakturamanad=ÅÅÅÅ-MM ----
+
+/** A och B i november, C i oktober, D ett utkast, och en kreditfaktura på A i november. */
+async function openRevenue(t) {
+  const app = await open(t, {
+    hash: '#/kunder', entries: NOVEMBER,
+    invoices: [
+      { entryIds: [1], issued: { invoice_date: '2026-11-03', due_date: '2026-12-03' } }, // 7, Kund AB
+      { entryIds: [5], customer_id: 2, issued: { invoice_date: '2026-11-20', due_date: '2026-12-20' }, paid: '2026-11-28' }, // 8
+      { entryIds: [3], issued: { invoice_date: '2026-10-15', due_date: '2026-11-14' } }, // 9, oktober
+      { entryIds: [2] }, // utkast
+    ],
+  });
+  const [a] = app.db.invoices;
+  app.db.addInvoice({
+    customer_id: 1, credits_invoice_id: a.id, status: 'issued', number: 20, invoice_date: '2026-11-25', due_date: '2026-11-25',
+    amount_ex_vat_ore: -a.amount_ex_vat_ore, vat_ore: -a.vat_ore, total_ore: -a.total_ore,
+  });
+  return app;
+}
+
+const plain = (s) => s.replace(/\s/g, ' ');
+
+test('fakturor: fakturamanad=2026-11 visar intäktens rader och summan exkl. moms', async (t) => {
+  const app = await openRevenue(t);
+  const { page, db } = app;
+  const [a, b, c] = db.invoices;
+  await page.evaluate(() => { location.hash = '#/fakturor?fakturamanad=2026-11'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026-11"]').waitFor();
+  // Kreditfakturan och de två utfärdade i november; utkastet och oktober syns inte.
+  assert.deepEqual((await listRows(page)).map((r) => [r[0], r[5]]), [
+    ['20', plain(formatKronor(-a.amount_ex_vat_ore))], ['8', plain(formatKronor(b.amount_ex_vat_ore))], ['7', plain(formatKronor(a.amount_ex_vat_ore))],
+  ]);
+  assert.deepEqual(await cells(page.locator('.zb-invoices__table thead tr')),
+    [['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp exkl. moms', 'Belopp inkl. moms', 'Status']]);
+  const sum = b.amount_ex_vat_ore;
+  assert.equal(plain(await page.locator('.zb-invoices__revenueline').innerText()), `Intäkt exkl. moms november 2026: ${plain(formatKronor(sum))}`);
+  // Samma summa som Översikt räknar för månaden.
+  const listed = db.invoices.map((i) => ({ ...i, is_credit_note: i.credits_invoice_id != null }));
+  assert.equal(resultByMonth(listed, [], '2026-12-03')[10].revenueOre, sum);
+
+  // Hela året, och månaden vinner över året.
+  await page.evaluate(() => { location.hash = '#/fakturor?fakturaar=2026'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026"]').waitFor();
+  assert.deepEqual((await listRows(page)).map((r) => r[0]), ['20', '9', '8', '7']);
+  assert.equal(plain(await page.locator('.zb-invoices__revenueline').innerText()),
+    `Intäkt exkl. moms 2026: ${plain(formatKronor(b.amount_ex_vat_ore + c.amount_ex_vat_ore))}`);
+  await page.evaluate(() => { location.hash = '#/fakturor?fakturaar=2026&fakturamanad=2026-10'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026-10"]').waitFor();
+  assert.deepEqual((await listRows(page)).map((r) => r[0]), ['9']);
+
+  // Visa alla fakturor tar bort filtret; ogiltiga värden ignoreras.
+  await page.getByRole('link', { name: 'Visa alla fakturor' }).click();
+  await page.waitForFunction(() => location.hash === '#/fakturor' && document.querySelectorAll('.zb-invoices__table tbody tr').length === 5);
+  assert.equal(await page.locator('.zb-invoices__revenueline').count(), 0);
+  assert.equal(await page.locator('.zb-invoices__table thead th').count(), 7);
+  for (const hash of ['#/fakturor?fakturamanad=2026-13', '#/fakturor?fakturaar=26']) {
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForFunction((h) => location.hash === h, hash);
+    await page.locator('.zb-invoices[data-state="ready"]:not([data-revenue])').waitFor();
+    assert.equal(await page.locator('.zb-invoices__table tbody tr').count(), 5, hash);
+  }
+  assert.deepEqual(app.errors, []);
+});
+
+test('fakturor: ändrad status släpper intäktsfiltret', async (t) => {
+  const app = await openRevenue(t);
+  const { page } = app;
+  // status=draft och kund=2 skulle ge ingenting; med fakturamanad gäller bara intäkten.
+  await page.evaluate(() => { location.hash = '#/fakturor?fakturamanad=2026-11&status=draft&kund=2'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026-11"]').waitFor();
+  assert.deepEqual((await listRows(page)).map((r) => r[0]), ['20', '8', '7']);
+  assert.equal(await page.getByLabel('Status').inputValue(), 'all');
+  assert.equal(await page.getByLabel('Kund').inputValue(), '');
+
+  await page.getByLabel('Status').selectOption('draft');
+  await page.locator('.zb-invoices[data-state="ready"][data-filter="draft|"]').waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/fakturor?status=draft');
+  assert.equal(await page.locator('.zb-invoices__revenueline').count(), 0);
+  assert.deepEqual((await listRows(page)).map((r) => r[0]), ['Utkast']);
+
+  await page.evaluate(() => { location.hash = '#/fakturor?fakturaar=2026'; });
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026"]').waitFor();
+  await page.getByLabel('Kund').selectOption('2');
+  await page.locator('.zb-invoices[data-state="ready"][data-filter="all|2"]').waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/fakturor?kund=2');
+  assert.equal(await page.locator('.zb-invoices__revenueline').count(), 0);
   assert.deepEqual(app.errors, []);
 });

@@ -23,3 +23,20 @@ test('niceTicks: 3–5 runda steg från 0 som når minst det största värdet', 
 test('niceTicks: utan värden blir skalan 0, 1 och 2 hela steg', () => {
   assert.deepEqual(niceTicks(0, 60), [0, 60, 120]);
 });
+
+test('niceTicks: med negativt minsta värde ingår nollan, och skalan spänner över båda hållen', () => {
+  assert.deepEqual(niceTicks(1000, 1, -300), [-500, 0, 500, 1000]);
+  assert.deepEqual(niceTicks(0, 100, -80000), [-80000, -60000, -40000, -20000, 0]);
+  assert.deepEqual(niceTicks(0, 60, -15), [-30, -15, 0]);
+  assert.deepEqual(niceTicks(15, 60, -15), [-15, 0, 15]);
+  for (let min = -1; min >= -5000; min -= 13) {
+    for (const max of [0, 7, 450, 4999]) {
+      const ticks = niceTicks(max, 1, min);
+      assert.ok(ticks.length >= 3 && ticks.length <= 5, `${min}..${max}: ${ticks}`);
+      assert.ok(ticks.includes(0), `${min}..${max}: ${ticks}`);
+      assert.ok(ticks[0] <= min && ticks.at(-1) >= max, `${min}..${max}: ${ticks}`);
+    }
+  }
+  // Utan negativa värden blir det samma som förut.
+  assert.deepEqual(niceTicks(14 * 60, 60, 0), niceTicks(14 * 60, 60));
+});

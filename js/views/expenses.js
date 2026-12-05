@@ -1,14 +1,13 @@
 // Kostnader: månadens eller årets kostnader från arket i Drive, med summering, kategorier, kvitton och en lista över
 // det som behöver rättas. Allt läses från Drive varje gång sidan ritas (expenseData.js); ingenting sparas här.
-import { h, busy, showError, clearError } from '../ui.js';
+import { h, busy } from '../ui.js';
 import { formatKronor, monthName } from '../core/format.js';
-import { GoogleError } from '../google.js';
 import { loadExpenses } from '../expenseData.js';
 import { FLAG_TEXT, inPeriod, expenseTotals, byCategory } from '../core/expenses.js';
+import { driveState } from './driveState.js';
 
 const MONTH = /^([0-9]{4})-(0[1-9]|1[0-2])$/;
 const YEAR = /^[0-9]{4}$/;
-const CONNECT_CODES = new Set(['not_connected', 'expired', 'denied', 'popup']); // felen där Anslut Drive är rätt knapp
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const money = (ore) => (ore === null || ore === undefined ? '' : formatKronor(ore));
@@ -107,45 +106,10 @@ export async function render(el, { api, google, navigate, params, today }) {
     section?.focus({ preventScroll: true });
   }
 
-  /** Meddelande och en knapp som ansluter Drive eller försöker igen. Ett misslyckat försök visas under knappen. */
-  function stateBox(message, { connect, error }) {
-    const failure = h('div', { class: 'zb-exp__failure' });
-    const button = h('button', { type: 'button', class: 'zb-btn zb-btn--primary', onclick: async () => {
-      clearError(failure);
-      if (!connect) return void (await busy(button, load, 'Läser…'));
-      try {
-        await busy(button, () => google.connect(), 'Ansluter…');
-      } catch (err) {
-        return void showError(failure, err instanceof GoogleError ? err.message : 'Något gick fel. Försök igen.');
-      }
-      await load();
-    } }, connect ? 'Anslut Drive' : 'Försök igen');
-    if (connect) google.preload(); // så att Googles fönster kan öppnas direkt i klicket
-    return h('div', { class: 'zb-exp__state' },
-      error ? h('div', { class: 'zb-error', role: 'alert' }, message) : h('p', { class: 'zb-body' }, message),
-      h('div', { class: 'zb-form__actions' }, button), failure);
-  }
-
   function view(result) {
-    switch (result.status) {
-      case 'failed':
-        return [stateBox('Något gick fel. Försök igen.', { connect: false, error: true })];
-      case 'not_configured':
-        if (result.missing.length === 1 && result.missing[0] === 'google') {
-          return [h('p', { class: 'zb-body' }, 'Google-inloggningen är inte inställd än. ', h('a', { href: '#/installningar' }, 'Se Inställningar'), '.')];
-        }
-        return [h('p', { class: 'zb-body' }, 'Välj kalkylarket och kvittomappen i ', h('a', { href: '#/installningar' }, 'Inställningar'), '.')];
-      case 'not_connected':
-        return [stateBox('Anslut Drive för att se kostnader.', { connect: true })];
-      case 'missing_headers':
-        return [h('div', { class: 'zb-error', role: 'alert' },
-          `Fliken Kostnader saknar rubrikerna: ${result.missingHeaders.join(', ')}.`)];
-      case 'error':
-        return [stateBox(result.error.message, { connect: CONNECT_CODES.has(result.error.code), error: true })];
-      default:
-        fillYears(result.rows);
-        return draw(result);
-    }
+    if (result.status !== 'ok') return [driveState(result, { google, reload: load, connectText: 'Anslut Drive för att se kostnader.' })];
+    fillYears(result.rows);
+    return draw(result);
   }
 
   function draw({ rows, unmatchedReceipts }) {

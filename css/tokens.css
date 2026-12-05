@@ -22,6 +22,8 @@
   /* Diagramfärger (BRAND.md, Diagramfärger). Bara för staplar och nycklar, aldrig för text. */
   --zb-chart-billed: #1E7F55;   /* Fakturerad */
   --zb-chart-unbilled: #B8821A; /* Ej fakturerad (även utkast) */
+  --zb-chart-revenue: var(--zb-chart-billed); /* Intäkter, samma gröna som Fakturerad */
+  --zb-chart-costs: #7B52A8;    /* Kostnader */
 
   /* Semantiska roller */
   --zb-bg: var(--zb-paper);

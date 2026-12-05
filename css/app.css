@@ -491,7 +491,8 @@ a { color: var(--zb-green); }
 .zb-invoices__filters .zb-field { width: 15rem; }
 .zb-invoices__empty { margin: 0; color: var(--zb-text-muted); }
 .zb-invoices__paid { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
-.zb-invoices__paidline { margin: 0; }
+.zb-invoices__paidline,
+.zb-invoices__revenueline { margin: 0; }
 .zb-invoices__tablewrap,
 .zb-invoice__tablewrap { overflow-x: auto; position: relative; } /* relative: den dolda rubriken stannar i rutan */
 
@@ -713,6 +714,12 @@ a { color: var(--zb-green); }
 .zb-dash__section h2 { margin: 0; }
 .zb-dash__empty { margin: 0; color: var(--zb-text-muted); }
 .zb-dash__chartcard { padding: 1rem 1.25rem 0.75rem; }
+/* Kostnader och resultat från Drive: korten (rad 3) och rutan när Drive inte går att läsa. */
+.zb-dash__costs { display: grid; min-width: 0; }
+.zb-dash__drive { padding: 1rem 1.25rem; }
+.zb-dash__drive > p { margin: 0; }
+.zb-dash__parts { display: block; }
+.zb-dash__parts a { font-weight: 500; }
 
 .zb-dash__tablewrap { overflow-x: auto; position: relative; } /* relative: den dolda rubriken stannar i rutan */
 .zb-dash__table { width: 100%; border-collapse: collapse; font-size: var(--zb-size-small); }
@@ -765,6 +772,7 @@ a { color: var(--zb-green); }
 .zb-chart__swatch { width: 12px; height: 12px; border-radius: 3px; flex: 0 0 auto; }
 
 .zb-chart__grid { stroke: var(--zb-border); stroke-width: 1; shape-rendering: crispEdges; }
+.zb-chart__zero { stroke: var(--zb-text-muted); }
 .zb-chart__ytick,
 .zb-chart__xtick {
   font-family: var(--zb-font-body);
@@ -772,7 +780,8 @@ a { color: var(--zb-green); }
   fill: var(--zb-text-muted);
   font-variant-numeric: tabular-nums;
 }
-.zb-chart__value { font-family: var(--zb-font-body); font-size: 12px; font-weight: 600; fill: var(--zb-text); }
+.zb-chart__value,
+.zb-chart__note { font-family: var(--zb-font-body); font-size: 12px; font-weight: 600; fill: var(--zb-text); }
 
 .zb-chart__bar { outline: none; }
 .zb-chart__hit { fill: transparent; pointer-events: all; }
@@ -844,6 +853,12 @@ a { color: var(--zb-green); }
   .zb-dash__cardtitle { font-size: 0.6875rem; letter-spacing: 0.1em; }
 }
 
+/* Drive-läget som Kostnader och Översikt visar när kostnaderna inte går att läsa (js/views/driveState.js). */
+.zb-drive__state { display: grid; gap: 0.75rem; justify-items: start; }
+.zb-drive__state p,
+.zb-drive__failure:empty { margin: 0; }
+.zb-drive__failure { display: grid; }
+
 /* ---------- Kostnader (js/views/expenses.js; tabellerna delar mönstret med Per kund på Översikt) ---------- */
 
 .zb-exp__toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; }
@@ -853,10 +868,6 @@ a { color: var(--zb-green); }
 .zb-exp__count,
 .zb-exp__filter { margin: 0; }
 .zb-exp__summary { display: grid; gap: 0.75rem; }
-.zb-exp__state { display: grid; gap: 0.75rem; justify-items: start; }
-.zb-exp__state p,
-.zb-exp__failure:empty { margin: 0; }
-.zb-exp__failure { display: grid; }
 .zb-exp__fixlist { list-style: none; margin: 0; padding: 0; display: grid; }
 .zb-exp__fixlist li { padding: 0.5rem 0; border-top: 1px solid var(--zb-border); font-size: var(--zb-size-small); overflow-wrap: anywhere; }
 .zb-exp__fixlist li:first-child { border-top: 2px solid var(--zb-green); }

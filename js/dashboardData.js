@@ -5,9 +5,9 @@ import { entryState } from './core/dashboard.js';
 export const DASH_TIME_SELECT = 'select=id,date,minutes,project_id,'
   + 'projects(customer_id,hourly_rate_ore,customers(name,hourly_rate_ore)),invoice_id,invoices(status)';
 
-/** Kolumnerna i invoice_list som Översikt använder (displayStatus, countsAsPaidIn och summorna). */
+/** Kolumnerna i invoice_list som Översikt använder (displayStatus, countsAsPaidIn, countsAsRevenue och summorna). */
 const INVOICE_SELECT = 'select=id,customer_id,customer_name,status,is_credit_note,is_credited,original_paid,'
-  + 'due_date,paid_date,refunded_date,total_ore';
+  + 'invoice_date,due_date,paid_date,refunded_date,total_ore,amount_ex_vat_ore';
 
 /**
  * En rad från PostgREST som DashEntry. Priset är projektets, annars kundens.

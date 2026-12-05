@@ -39,6 +39,8 @@ Hjälpfärger:
 |-----------------------|-----------|------|
 | `chart-billed`        | `#1E7F55` | Fakturerad tid i diagram |
 | `chart-unbilled`      | `#B8821A` | Ej fakturerad tid (även utkast) i diagram |
+| `chart-revenue`       | `#1E7F55` | Intäkter i diagram (samma värde som `chart-billed`) |
+| `chart-costs`         | `#7B52A8` | Kostnader i diagram |
 
 Färgerna är prövade mot kortytan `card` för färgblindhet, kontrast och skillnad
 sinsemellan; skogsgrön och solgul klarade inte det som diagramfärger. De används

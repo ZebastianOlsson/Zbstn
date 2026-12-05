@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.js';
+import { FAKE_GOOGLE_TOKEN } from './google.js';
 
 // Torsdag i vecka 49. Förra veckan är 2026-11-23–29.
 const NOW = '2026-12-03T10:00:00Z';
@@ -27,7 +28,8 @@ const ENTRIES = [
   entry(7, '2026-11-30', 60, 10), // ofakturerad, måndag i vecka 49 men i november
 ];
 const invoice = (id, customer_id, status, total_ore, fields = {}) => ({
-  id, customer_id, customer_name: CUSTOMERS.find((c) => c.id === customer_id).name, status, total_ore, number: status === 'draft' ? null : id,
+  id, customer_id, customer_name: CUSTOMERS.find((c) => c.id === customer_id).name, status, total_ore, amount_ex_vat_ore: (total_ore / 5) * 4,
+  number: status === 'draft' ? null : id,
   period_from: '2026-10-01', period_to: '2026-10-31', invoice_date: null, due_date: null, paid_date: null, refunded_date: null, is_credit_note: false, is_credited: false, original_paid: false, ...fields,
 });
 const INVOICES = [
@@ -87,10 +89,40 @@ function fakeDb({ entries = ENTRIES, invoices = INVOICES, fail = null } = {}) {
   return { db, routes };
 }
 
-async function open(t, { hash = '#/', ...options } = {}) {
+// Påhittat kalkylark och kvittomapp. Kostnader 2026 exkl. moms: 1 000 kr (november), 500 kr (december) och
+// 100 kr (mars), alltså 1 600 kr. Felbutiken har fel momssats och räknas inte; förra årets rad räknas inte i år.
+const SHEET_ID = 'AbC_123-xyzAbC_123-xyz';
+const FOLDER_ID = 'FoL_456-uvwFoL_456-uvw';
+const serial = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86_400_000);
+const COSTS = [
+  ['Datum', 'Leverantör', 'Belopp inkl. moms', 'Momssats', 'Kategori', 'Kvitto'],
+  [serial('2026-11-10'), 'Leverantör AB', 1250, 25, 'Programvara', ''],
+  [serial('2026-12-02'), 'Exempelbutiken', 500, 0, 'Övrigt', ''],
+  [serial('2026-03-05'), 'Leverantör AB', 125, 25, 'Programvara', ''],
+  [serial('2026-12-01'), 'Felbutiken', 300, 'abc', 'Övrigt', ''],
+  [serial('2025-12-01'), 'Leverantör AB', 1000, 25, '', ''],
+];
+
+/**
+ * drive: 'connected' (inställd och ansluten), 'disconnected' (inställd, inte ansluten) eller 'unset' (inga länkar
+ * i Inställningar, som i de äldre testerna). sheets: svaret på arket, standard COSTS.
+ */
+async function open(t, { hash = '#/', drive = 'unset', sheets, googleClientId, ...options } = {}) {
   const fake = fakeDb(options);
-  const app = await openApp({ hash, now: NOW, routes: fake.routes });
+  const settings = drive === 'unset' ? {} : { google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID };
+  const app = await openApp({
+    hash, now: NOW, googleClientId,
+    google: { sheets: sheets ?? (() => ({ json: { values: COSTS } })) },
+    routes: [...fake.routes, {
+      path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/, reply: () => ({ json: [settings] }),
+    }],
+  });
   t.after(app.close);
+  if (drive === 'connected') {
+    await app.page.evaluate(([token, expiresAt]) => sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt })),
+      [FAKE_GOOGLE_TOKEN, Date.parse(NOW) + 3600_000]);
+    await app.page.reload();
+  }
   return { ...app, db: fake.db };
 }
 
@@ -119,7 +151,7 @@ test('översikt: kortens siffror från påhittad tid och fakturor', async (t) =>
   assert.equal(await cardText(page, 'Snitt per arbetsdag'), 'SNITT PER ARBETSDAG 6,25 h 2 dagar denna månad');
 
   assert.deepEqual(await page.locator('.zb-dash h2').allInnerTexts(),
-    ['Att fakturera', 'Timmar per vecka', 'Timmar per månad i år', 'Per kund']);
+    ['Att fakturera', 'Timmar per vecka', 'Timmar per månad i år', 'Intäkter och kostnader per månad i år', 'Per kund']);
   assert.deepEqual(await cells(page.locator('#att-fakturera tbody tr')), [
     ['november 2026', 'Kund AB', '3 h', '4 000,00 kr', 'Visa tid Fakturera'],
     ['december 2026', 'Exempelbolaget AB', '5 h', '6 000,00 kr', 'Visa tid Fakturera'],
@@ -385,4 +417,228 @@ test('inloggning landar på Översikt och menyn börjar med Översikt', async (t
   await nav.locator('a[aria-current="page"]', { hasText: 'Tid' }).waitFor();
   assert.equal(await nav.getByRole('link', { name: 'Översikt' }).getAttribute('aria-current'), null);
   assert.deepEqual(app.errors, []);
+});
+
+// ---- Kostnader och resultat från Drive ----
+
+const costsReady = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"][data-costs="${state}"]`).waitFor();
+const REVENUE_CHART = 'Intäkter och kostnader per månad i år';
+
+test('översikt: Kostnader i år och Resultat i år stämmer med Kostnader- och Fakturor-sidornas summor', async (t) => {
+  const app = await open(t, { drive: 'connected' });
+  const { page } = app;
+  await costsReady(page);
+  assert.deepEqual((await page.locator('.zb-dash__cardtitle').allInnerTexts()).slice(-2), ['KOSTNADER I ÅR', 'RESULTAT I ÅR']);
+  assert.equal(await cardText(page, 'Kostnader i år'), 'KOSTNADER I ÅR 1 600,00 kr exkl. moms 1 rad behöver rättas');
+  assert.equal(await cardText(page, 'Resultat i år'), 'RESULTAT I ÅR 8 400,00 kr exkl. moms Intäkter 10 000,00 kr · Kostnader 1 600,00 kr');
+  assert.equal(await card(page, 'Kostnader i år').locator('.zb-dash__cardlink').getAttribute('href'), '#/kostnader?ar=2026');
+  const result = card(page, 'Resultat i år');
+  // Resultatet är en skillnad och har ingen egen länk; dess två delar länkar till sina rader.
+  assert.equal(await result.locator('.zb-dash__cardlink').count(), 0);
+  const revenueLink = result.getByRole('link', { name: 'Intäkter 10 000,00 kr' });
+  const costLink = result.getByRole('link', { name: 'Kostnader 1 600,00 kr' });
+  assert.equal(await revenueLink.getAttribute('href'), '#/fakturor?fakturaar=2026');
+  assert.equal(await costLink.getAttribute('href'), '#/kostnader?ar=2026');
+
+  const x = ore(await revenueLink.innerText());
+  const y = ore(await costLink.innerText());
+  assert.equal(ore(await result.locator('.zb-dash__value').innerText()), x - y);
+
+  await revenueLink.click();
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026"]').waitFor();
+  assert.equal(ore((await page.locator('.zb-invoices__revenueline').innerText()).split(':')[1]), x);
+  assert.match(text(await page.locator('.zb-invoices__revenueline').innerText()), /^Intäkt exkl\. moms 2026: 10 000,00 kr$/);
+
+  await page.goBack();
+  await costsReady(page);
+  await card(page, 'Resultat i år').getByRole('link', { name: 'Kostnader 1 600,00 kr' }).click();
+  await page.locator('.zb-exp__body[data-state="ok"]').waitFor();
+  const exVat = page.locator('.zb-exp__sum', { hasText: 'Exkl. moms' }).locator('.zb-dash__value');
+  assert.equal(ore(await exVat.innerText()), y);
+  assert.equal(await page.evaluate(() => location.hash), '#/kostnader?ar=2026');
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: diagram 3 har en grupp per månad, länkar per stapel och Resultat som etikett', async (t) => {
+  const app = await open(t, { drive: 'connected' });
+  const { page } = app;
+  await costsReady(page);
+  const chart = page.getByRole('figure', { name: REVENUE_CHART });
+  const groups = chart.locator('.zb-chart__group');
+  assert.equal(await groups.count(), 12);
+  const bars = await groups.evaluateAll((gs) => gs.map((g) => [...g.querySelectorAll('a.zb-chart__bar')]
+    .map((a) => [a.getAttribute('aria-label').replace(/\s/g, ' '), a.getAttribute('href')])));
+  assert.ok(bars.every((g) => g.length === 2));
+  assert.deepEqual(bars[0], [
+    ['Januari, Intäkter: 0,00 kr', '#/fakturor?fakturamanad=2026-01'], ['Januari, Kostnader: 0,00 kr', '#/kostnader?m=2026-01'],
+  ]);
+  assert.deepEqual(bars[9], [
+    ['Oktober, Intäkter: 8 400,00 kr', '#/fakturor?fakturamanad=2026-10'], ['Oktober, Kostnader: 0,00 kr', '#/kostnader?m=2026-10'],
+  ]);
+  assert.deepEqual(bars[10], [
+    ['November, Intäkter: 1 600,00 kr', '#/fakturor?fakturamanad=2026-11'], ['November, Kostnader: 1 000,00 kr', '#/kostnader?m=2026-11'],
+  ]);
+  // Teckenförklaring, en y-axel i kronor och tabellvy med en kolumn per serie och Resultat.
+  assert.deepEqual(await chart.locator('.zb-chart__legend li').allInnerTexts(), ['Intäkter', 'Kostnader']);
+  const ticks = await chart.locator('.zb-chart__ytick').allTextContents();
+  assert.ok(ticks.length >= 3 && ticks.length <= 5, ticks.join('|'));
+  assert.ok(ticks.every((tick) => / kr$/.test(text(tick))), ticks.join('|'));
+  assert.deepEqual(await cells(chart.locator('table thead tr')), [['Månad', 'Intäkter', 'Kostnader', 'Resultat']]);
+  const rows = await cells(chart.locator('table tbody tr'));
+  assert.equal(rows.length, 12);
+  assert.deepEqual(rows.slice(-3), [
+    ['Oktober', '8 400,00 kr', '0,00 kr', '8 400,00 kr'],
+    ['November', '1 600,00 kr', '1 000,00 kr', '600,00 kr'],
+    ['December', '0,00 kr', '500,00 kr', '-500,00 kr'],
+  ]);
+  // Resultatet står över grupperna; den senaste månaden har alltid sin etikett.
+  const notes = (await chart.locator('.zb-chart__note').allTextContents()).map(text);
+  assert.ok(notes.length >= 1 && notes.every((n) => /^Resultat -?[0-9 ]+,[0-9]{2} kr$/.test(n)), notes.join('|'));
+  assert.equal(notes.at(-1), 'Resultat -500,00 kr');
+  // Verktygstipset visar båda serierna och resultatet.
+  await groups.nth(10).locator('a.zb-chart__bar').first().focus();
+  const tip = chart.locator('.zb-chart__tooltip');
+  await tip.filter({ hasText: 'November' }).waitFor();
+  assert.match(text(await tip.innerText()), /1 600,00 kr Intäkter 1 000,00 kr Kostnader 600,00 kr Resultat/);
+
+  await groups.nth(10).locator('a.zb-chart__bar').nth(1).click();
+  await page.locator('.zb-exp__body[data-state="ok"]').waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/kostnader?m=2026-11');
+  assert.equal(ore(await page.locator('.zb-exp__sum', { hasText: 'Exkl. moms' }).locator('.zb-dash__value').innerText()), 100000);
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: månad med bara kreditfaktura ger stapel under nollinjen och negativt resultat', async (t) => {
+  const credit = invoice(104, 1, 'issued', -100000, { invoice_date: '2026-03-10', is_credit_note: true, number: 104 });
+  const app = await open(t, { drive: 'connected', invoices: [...INVOICES, credit] });
+  const { page } = app;
+  await costsReady(page);
+  const chart = page.getByRole('figure', { name: REVENUE_CHART });
+  assert.deepEqual((await cells(chart.locator('table tbody tr')))[2], ['Mars', '-800,00 kr', '100,00 kr', '-900,00 kr']);
+  const ticks = (await chart.locator('.zb-chart__ytick').allTextContents()).map(text);
+  assert.ok(ticks.some((tick) => tick.startsWith('-')) && ticks.includes('0,00 kr'), ticks.join('|'));
+  // Stapeln börjar vid nollinjen och går nedåt.
+  const [zero, box] = await chart.locator('.zb-chart__group').nth(2).evaluate((g) => {
+    const line = g.ownerSVGElement.querySelector('.zb-chart__zero');
+    const mark = g.querySelector('a.zb-chart__bar .zb-chart__mark').getBBox();
+    return [Number(line.getAttribute('y1')), { top: mark.y, bottom: mark.y + mark.height }];
+  });
+  assert.ok(Math.abs(box.top - zero) <= 1 && box.bottom > zero + 5, JSON.stringify({ zero, box }));
+  // Summan på Fakturor för mars är samma intäkt.
+  await chart.locator('.zb-chart__group').nth(2).getByRole('link', { name: 'Mars, Intäkter: -800,00 kr' }).click();
+  await page.locator('.zb-invoices[data-state="ready"][data-revenue="2026-03"]').waitFor();
+  assert.equal(text(await page.locator('.zb-invoices__revenueline').innerText()), 'Intäkt exkl. moms mars 2026: -800,00 kr');
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: utan Drive visas Anslut Drive och inget resultatbelopp, resten av sidan fungerar', async (t) => {
+  const noResult = async (page) => {
+    assert.equal(await card(page, 'Resultat i år').count(), 0);
+    assert.equal(await card(page, 'Kostnader i år').count(), 0);
+    assert.equal(await page.locator('.zb-chart__group').count(), 0);
+    assert.doesNotMatch(await page.locator('.zb-dash').innerText(), /Resultat/);
+    // Databasens del är som vanligt.
+    assert.equal(await cardText(page, 'Betalt i år'), 'BETALT I ÅR 4 500,00 kr inkl. moms');
+    assert.equal(await page.getByRole('figure', { name: 'Timmar per månad i år' }).locator('a.zb-chart__bar').count(), 12);
+  };
+
+  const app = await open(t, { drive: 'disconnected' });
+  const { page } = app;
+  await costsReady(page, 'not_connected');
+  const boxes = page.locator('.zb-dash__drive');
+  assert.equal(await boxes.count(), 2); // raden med korten och diagrammet
+  for (const box of await boxes.all()) {
+    assert.equal(text(await box.innerText()), 'Anslut Drive för att se kostnader och resultat. Anslut Drive');
+  }
+  await noResult(page);
+  assert.deepEqual(app.google.requests.filter((r) => r.host === 'sheets.googleapis.com'), []);
+  await boxes.first().getByRole('button', { name: 'Anslut Drive' }).click();
+  await costsReady(page);
+  assert.equal(await cardText(page, 'Kostnader i år'), 'KOSTNADER I ÅR 1 600,00 kr exkl. moms 1 rad behöver rättas');
+  assert.equal(await page.locator('.zb-chart__group').count(), 12);
+  assert.equal(await page.locator('.zb-dash__drive').count(), 0);
+
+  const unset = await open(t);
+  await costsReady(unset.page, 'not_configured');
+  assert.equal(text(await unset.page.locator('.zb-dash__drive').first().innerText()), 'Välj kalkylarket och kvittomappen i Inställningar.');
+  assert.equal(await unset.page.locator('.zb-dash__drive').first().getByRole('link', { name: 'Inställningar' }).getAttribute('href'), '#/installningar');
+  await noResult(unset.page);
+
+  const noClient = await open(t, { drive: 'disconnected', googleClientId: '' });
+  await costsReady(noClient.page, 'not_configured');
+  assert.equal(text(await noClient.page.locator('.zb-dash__drive').first().innerText()), 'Google-inloggningen är inte inställd än. Se Inställningar.');
+  await noResult(noClient.page);
+
+  let down = true;
+  const failing = await open(t, { drive: 'connected', sheets: () => (down ? { status: 500, json: {} } : { json: { values: COSTS } }) });
+  await costsReady(failing.page, 'error');
+  assert.equal(text(await failing.page.locator('.zb-dash__drive').first().innerText()), 'Det gick inte att nå Google Drive. Försök igen');
+  await noResult(failing.page);
+  down = false;
+  await failing.page.locator('.zb-dash__drive').first().getByRole('button', { name: 'Försök igen' }).click();
+  await costsReady(failing.page);
+
+  const headers = await open(t, { drive: 'connected', sheets: () => ({ json: { values: [['Datum', 'Leverantör', 'Belopp inkl. moms']] } }) });
+  await costsReady(headers.page, 'missing_headers');
+  assert.equal(text(await headers.page.locator('.zb-dash__drive').first().innerText()), 'Fliken Kostnader saknar rubrikerna: Momssats.');
+  await noResult(headers.page);
+  for (const a of [app, unset, noClient, failing, headers]) assert.deepEqual(a.errors, []);
+});
+
+test('översikt: Drive läses efter att databasens del ritats', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const app = await open(t, { drive: 'connected', sheets: async () => { await gate; return { json: { values: COSTS } }; } });
+  const { page } = app;
+  await ready(page);
+  await page.getByRole('status').filter({ hasText: 'Läser kostnader från Drive…' }).waitFor();
+  assert.equal(await page.locator('.zb-dash[data-costs="loading"]').count(), 1);
+  assert.match(await cardText(page, 'Denna vecka'), /13,5 h/);
+  assert.doesNotMatch(await page.locator('.zb-dash').innerText(), /Resultat/);
+  release();
+  await costsReady(page);
+  assert.equal(await page.getByText('Läser kostnader från Drive…').count(), 0);
+});
+
+test('översikt: felrader visar N rader behöver rättas med länk till Att rätta', async (t) => {
+  const two = [...COSTS, [serial('2026-06-01'), 'Felbutiken 2', 0, 25, 'Övrigt', '']];
+  const app = await open(t, { drive: 'connected', sheets: () => ({ json: { values: two } }) });
+  const { page } = app;
+  await costsReady(page);
+  const link = card(page, 'Kostnader i år').getByRole('link', { name: '2 rader behöver rättas' });
+  assert.equal(await link.getAttribute('href'), '#/kostnader?ar=2026&visa=att-ratta');
+  await link.click();
+  await page.waitForFunction(() => document.activeElement?.id === 'att-ratta');
+
+  // Utan felrader finns ingen sådan länk.
+  const clean = await open(t, { drive: 'connected', sheets: () => ({ json: { values: COSTS.filter((r) => r[1] !== 'Felbutiken') } }) });
+  await costsReady(clean.page);
+  assert.equal(await cardText(clean.page, 'Kostnader i år'), 'KOSTNADER I ÅR 1 600,00 kr exkl. moms');
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: befintliga diagram är oförändrade (stapelantal och etiketter)', async (t) => {
+  const figures = async (page) => Promise.all(['Timmar per vecka', 'Timmar per månad i år'].map((name) => page.getByRole('figure', { name })
+    .evaluate((f) => ({
+      bars: [...f.querySelectorAll('a.zb-chart__bar')].map((a) => [a.getAttribute('aria-label'), a.getAttribute('href')]),
+      groups: f.querySelectorAll('.zb-chart__group').length,
+      zero: f.querySelectorAll('.zb-chart__zero').length,
+      notes: f.querySelectorAll('.zb-chart__note').length,
+      values: [...f.querySelectorAll('.zb-chart__value')].map((v) => v.textContent),
+      ticks: [...f.querySelectorAll('.zb-chart__ytick')].map((v) => v.textContent),
+      head: [...f.querySelectorAll('thead th')].map((th) => th.textContent),
+      svg: f.querySelector('svg').outerHTML,
+    }))));
+  const without = await open(t);
+  await costsReady(without.page, 'not_configured');
+  const connected = await open(t, { drive: 'connected' });
+  await costsReady(connected.page);
+  const [weekly, monthly] = await figures(connected.page);
+  assert.deepEqual([weekly, monthly], await figures(without.page));
+  assert.equal(weekly.bars.length, 26);
+  assert.equal(monthly.bars.length, 12);
+  assert.deepEqual([weekly.groups, weekly.zero, weekly.notes, monthly.groups, monthly.zero, monthly.notes], [0, 0, 0, 0, 0, 0]);
+  assert.ok(weekly.values.length >= 1 && weekly.values.length <= 2, weekly.values.join('|'));
+  assert.deepEqual(monthly.head, ['Månad', 'Fakturerad', 'Ej fakturerad (även utkast)', 'Totalt']);
+  assert.deepEqual(weekly.ticks[0], '0 h');
 });
