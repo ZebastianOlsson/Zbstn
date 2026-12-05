@@ -108,13 +108,13 @@ const COSTS = [
  * i Inställningar, som i de äldre testerna). sheets: svaret på arket, standard COSTS. googleDrive: svaret på
  * kvittomappens filista, standard en tom mapp.
  */
-async function open(t, { hash = '#/', drive = 'unset', sheets, googleDrive, googleClientId, ...options } = {}) {
+async function open(t, { hash = '#/', drive = 'unset', sheets, googleDrive, googleClientId, extraRoutes = [], ...options } = {}) {
   const fake = fakeDb(options);
   const settings = drive === 'unset' ? {} : { google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID };
   const app = await openApp({
     hash, now: NOW, googleClientId,
     google: { sheets: sheets ?? (() => ({ json: { values: COSTS } })), drive: googleDrive },
-    routes: [...fake.routes, {
+    routes: [...extraRoutes, ...fake.routes, {
       path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/, reply: () => ({ json: [settings] }),
     }],
   });
@@ -707,3 +707,102 @@ test('översikt: befintliga diagram är oförändrade (stapelantal och etiketter
   assert.deepEqual(monthly.head, ['Månad', 'Fakturerad', 'Ej fakturerad (även utkast)', 'Totalt']);
   assert.deepEqual(weekly.ticks[0], '0 h');
 });
+
+// ---- Nya dagar i dagboken (Drive) ----
+
+const DIARY_HEADER = ['Datum', 'Kund', 'Timmar', 'Anteckningar', 'Status'];
+const diaryRow = (date, customer, hours) => [serial(date), customer, hours, '- påhittat arbete', ''];
+// 2026-12-01 för Kund AB finns redan i appen (ENTRIES). De två andra är nya.
+const DIARY_SAME = [DIARY_HEADER, diaryRow('2026-12-01', 'Kund AB', 7.5)];
+const DIARY_TWO_NEW = [...DIARY_SAME, diaryRow('2026-12-04', 'Kund AB', 4), diaryRow('2026-12-05', 'Exempelbolaget AB', 6)];
+/** Svarar med dagboken på fliken Dagbok och med kostnaderna på alla andra. */
+const sheetsWith = (diary) => (req) => (decodeURIComponent(req.url).includes("'Dagbok'") ? { json: { values: diary } } : { json: { values: COSTS } });
+const diaryCalls = (app) => app.google.requests.filter((r) => r.host === 'sheets.googleapis.com' && decodeURIComponent(r.url).includes("'Dagbok'"));
+const diaryLink = (page, name) => page.getByRole('link', { name });
+
+test('översikt: två nya dagar i dagboken ger en länk som hämtar och visar sammanfattningen i Import', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: sheetsWith(DIARY_TWO_NEW) });
+  const { page } = app;
+  await costsReady(page);
+  const link = diaryLink(page, '2 nya dagar i dagboken – Importera');
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'), '#/tid/import?hamta=1');
+  // Raden ligger högst upp, före korten, och bara en gång.
+  assert.equal(await page.locator('.zb-dash > :nth-child(2)').innerText(), '2 nya dagar i dagboken – Importera');
+  assert.equal(await page.getByText('nya dagar i dagboken').count(), 1);
+  assert.match(await cardText(page, 'Denna vecka'), /13,5 h/);
+  await link.click();
+  await page.getByRole('heading', { name: 'Importera dagbok' }).waitFor();
+  await page.getByText('2 nya dagar').first().waitFor();
+  await page.getByRole('region', { name: 'Importera' }).waitFor();
+  assert.equal(diaryCalls(app).length, 2); // en från Översikt och en från Import
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: en ny dag i dagboken står i singular', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: sheetsWith([...DIARY_SAME, diaryRow('2026-12-04', 'Kund AB', 4)]) });
+  await diaryLink(app.page, '1 ny dag i dagboken – Importera').waitFor();
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: inga nya dagar i dagboken ger ingen rad', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: sheetsWith(DIARY_SAME) });
+  await costsReady(app.page);
+  await waitFor(() => diaryCalls(app).length === 1);
+  await settle(app.page);
+  assert.equal(await app.page.getByText('i dagboken').count(), 0);
+  assert.equal(await app.page.locator('.zb-dash > :nth-child(2)').evaluate((n) => n.classList.contains('zb-dash__cards')), true);
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: inte ansluten eller inte inställt ger ingen rad och dagboken läses inte', async (t) => {
+  const disconnected = await open(t, { drive: 'disconnected', sheets: sheetsWith(DIARY_TWO_NEW) });
+  const unset = await open(t, { sheets: sheetsWith(DIARY_TWO_NEW) });
+  for (const app of [disconnected, unset]) {
+    await costsReady(app.page, app === disconnected ? 'not_connected' : 'not_configured');
+    await settle(app.page);
+    assert.equal(await app.page.getByText('i dagboken').count(), 0);
+    assert.deepEqual(diaryCalls(app), []);
+    assert.deepEqual(app.google.requests.filter((r) => r.host === 'sheets.googleapis.com'), []);
+    assert.deepEqual(app.errors, []);
+  }
+});
+
+test('översikt: 401 vid läsningen av Dagbok ger ingen rad, och kostnaderna visas som förut', async (t) => {
+  const sheets = (req) => (decodeURIComponent(req.url).includes("'Dagbok'") ? { status: 401, json: {} } : { json: { values: COSTS } });
+  const app = await open(t, { drive: 'connected', sheets });
+  const { page } = app;
+  await costsReady(page);
+  await waitFor(() => diaryCalls(app).length === 1);
+  await settle(page);
+  assert.equal(await page.getByText('i dagboken').count(), 0);
+  assert.equal(await cardText(page, 'Kostnader i år'), 'KOSTNADER I ÅR 1 600,00 kr exkl. moms 1 rad behöver rättas');
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: saknade rubriker i Dagbok och ett fel i databasen ger ingen rad och inga sidfel', async (t) => {
+  const missing = await open(t, { drive: 'connected', sheets: sheetsWith([['Datum', 'Kund']]) });
+  // Databasen svarar fel på just dagbokens läsning av tiden: loadDiary kastar något som inte är ett GoogleError.
+  const broken = await open(t, {
+    drive: 'connected', sheets: sheetsWith(DIARY_TWO_NEW),
+    extraRoutes: [{ path: /^\/rest\/v1\/time_entries\?select=date,minutes,projects\(customers\(name\)\)&/, reply: () => ({ status: 500, json: { message: 'trasigt' } }) }],
+  });
+  for (const app of [missing, broken]) {
+    await costsReady(app.page);
+    await waitFor(() => diaryCalls(app).length === 1);
+    await settle(app.page);
+    assert.equal(await app.page.getByText('i dagboken').count(), 0);
+    assert.equal(await app.page.locator('.zb-dash').getAttribute('data-state'), 'ready');
+    assert.deepEqual(app.errors, []);
+  }
+});
+
+async function waitFor(fn, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error('väntade förgäves');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+/** Ger sidan tid att rita om en rad skulle komma: två bildrutor. */
+const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

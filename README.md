@@ -32,6 +32,8 @@ Att tänka på när skripten körs:
 
 Kostnaderna och kvittona läses direkt från ägarens Google Drive, och appen kan bara läsa. Engångsinställningen hos Google (projekt, klient-id och samtyckesskärm) beskrivs i [docs/google-drive.md](docs/google-drive.md). Klient-id:t läggs i `config.js` som `googleClientId`, och länkarna till kalkylarket och kvittomappen klistras in under Inställningar.
 
+Import kan också hämta dagboken från Drive: knappen **Hämta från Dagbok** läser kalkylarkets flik Dagbok och visar de dagar som appen inte har tid för i förhandsgranskningen. Inget importeras förrän du väljer det, och när det finns nya dagar visar Översikt en länk till Import. Se [docs/google-drive.md](docs/google-drive.md) för flikens rubriker.
+
 ## Före första riktiga fakturan
 
 Låt bokföraren granska fakturans innehåll (uppgifter, momstext, betalningsvillkor och specifikation) innan den första riktiga fakturan utfärdas.

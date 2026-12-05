@@ -1,6 +1,6 @@
 # Google Drive: engångsinställning
 
-Appen läser kostnaderna i kalkylarkets flik **Kostnader** och kvittona i kvittomappen direkt från din Google Drive. För det behöver appen ett eget inloggnings-id hos Google (ett OAuth-klient-id). Du gör inställningen en gång. Den tar ungefär tio minuter.
+Appen läser kostnaderna i kalkylarkets flik **Kostnader**, dagboken i fliken **Dagbok** och kvittona i kvittomappen direkt från din Google Drive. För det behöver appen ett eget inloggnings-id hos Google (ett OAuth-klient-id). Du gör inställningen en gång. Den tar ungefär tio minuter.
 
 Appen får bara läsa. Behörigheterna är:
 
@@ -63,6 +63,21 @@ När ändringen är publicerad visar Inställningar knappen **Anslut Drive** i s
 3. Godkänn att appen får läsa kalkylark och se filerna i Drive. Kryssa i båda rutorna om Google frågar per behörighet.
 
 Anslutningen gäller i ungefär en timme och bara i den fliken. Därefter visar appen **Anslut Drive** igen. Appen sparar ingen inloggning hos Google mellan gångerna.
+
+## Dagboken i fliken Dagbok
+
+Importsidans knapp **Hämta från Dagbok** läser fliken **Dagbok** i samma kalkylark som kostnaderna. Översikt visar en länk när fliken har dagar som appen saknar.
+
+- Rubrikerna står på första raden. **Datum**, **Kund** och **Timmar** måste finnas. **Anteckningar** och **Status** är valfria, och övriga kolumner ignoreras.
+- Appen skriver aldrig i arket. Den läser fliken och jämför med tiden i appen, och inget importeras förrän du väljer det i Import.
+- En dag räknas som redan i appen när appen har tid samma datum för en kund med samma namn.
+
+Exempel på de första raderna:
+
+| Datum | Kund | Timmar | Anteckningar | Status |
+| --- | --- | --- | --- | --- |
+| 2026-11-02 | Exempelkunden AB | 6 | - genomgång av kravlista | |
+| 2026-11-03 | Kund B | 7,5 | - uppföljning | |
 
 ## Om något inte fungerar
 

@@ -8,6 +8,7 @@ import { previousMonth } from '../core/invoice.js';
 import { resultByMonth, resultCards } from '../core/result.js';
 import { loadDashboard } from '../dashboardData.js';
 import { loadExpenses } from '../expenseData.js';
+import { loadDiary } from '../diaryData.js';
 import { barChart } from './charts.js';
 import { driveState } from './driveState.js';
 
@@ -56,6 +57,24 @@ export async function render(el, { api, google, today }) {
     const holders = draw(root, data, today);
     root.dataset.state = 'ready';
     readCosts(holders, data.invoices); // Översikt väntar inte på Google
+    readDiary(root.querySelector('h1'));
+  }
+
+  /**
+   * Raden "N nya dagar i dagboken – Importera" under rubriken, bara när Dagbok har dagar som appen saknar. Allt
+   * annat (inte ansluten, fel, saknade rubriker, inga nya dagar) ger ingen rad. Inget utrymme reserveras medan
+   * den läses, så sidan flyttas en rad när den kommer. Länken hämtar i Import men importerar inget.
+   */
+  async function readDiary(title) {
+    try {
+      const result = await loadDiary(api, google);
+      if (result.status !== 'ok' || result.newCount <= 0 || !title.isConnected) return;
+      const n = result.newCount;
+      title.after(h('p', { class: 'zb-body zb-dash__diary' },
+        h('a', { href: '#/tid/import?hamta=1' }, `${n} ${n === 1 ? 'ny dag' : 'nya dagar'} i dagboken – Importera`)));
+    } catch (err) {
+      console.error('Dagboken gick inte att läsa', err);
+    }
   }
 
   /**

@@ -712,6 +712,8 @@ a { color: var(--zb-green); }
 .zb-dash { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; max-width: 1040px; }
 .zb-dash > h1 { margin: 0; }
 .zb-dash__loading { margin: 0; color: var(--zb-text-muted); }
+.zb-dash__diary { margin: 0; }
+.zb-dash__diary a { font-weight: 500; }
 .zb-dash .zb-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .zb-dash__retry { padding: 0.5em 1em; }
 

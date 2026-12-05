@@ -69,7 +69,12 @@ async function open(t, options = {}) {
 /** Klistrar in texten, klickar Förhandsgranska och väntar på förhandsgranskningen. */
 async function preview(app, text = DIARY) {
   await app.page.getByLabel('Klistra in dagboken').fill(text);
-  await app.page.getByRole('button', { name: 'Förhandsgranska' }).click();
+  const button = app.page.getByRole('button', { name: 'Förhandsgranska' });
+  await button.click();
+  // Importera-rutan finns kvar från förra förhandsgranskningen, så den visar inte att den nya är ritad. Knappen
+  // låses och byter namn till "Läser in…" medan texten läses, och blir Förhandsgranska igen i samma stund som den
+  // nya förhandsgranskningen ritas.
+  await button.and(app.page.locator(':enabled')).waitFor();
   await app.page.getByRole('region', { name: 'Importera' }).waitFor();
 }
 
