@@ -124,7 +124,7 @@
   - **Kostnader oförändrade.** Kostnader-sidans tester går fortfarande igenom.
 
 - [ ] **Step 2: Kör testerna och se dem faila**
-  - Kör: `npx playwright test tests/ui/import.test.js` (eller projektets UI-kommando i package.json).
+  - Kör: `TZ=Europe/Stockholm node --test tests/ui/import.test.js`.
   - Väntat: FAIL.
 
 - [ ] **Step 3: Implementera** `loadDiary` och ändringarna i Import och driveState.
@@ -156,7 +156,7 @@
   - Klick på länken → Import hämtar och visar sammanfattningen.
 
 - [ ] **Step 2: Kör testerna och se dem faila**
-  - Kör: `npx playwright test tests/ui/dashboard.test.js`.
+  - Kör: `TZ=Europe/Stockholm node --test tests/ui/dashboard.test.js`.
   - Väntat: FAIL.
 
 - [ ] **Step 3: Implementera**
