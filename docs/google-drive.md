@@ -70,7 +70,8 @@ Importsidans knapp **Hämta från Dagbok** läser fliken **Dagbok** i samma kalk
 
 - Rubrikerna står på första raden. **Datum**, **Kund** och **Timmar** måste finnas. **Anteckningar** och **Status** är valfria, och övriga kolumner ignoreras.
 - Appen skriver aldrig i arket. Den läser fliken och jämför med tiden i appen, och inget importeras förrän du väljer det i Import.
-- En dag räknas som redan i appen när appen har tid samma datum för en kund med samma namn.
+- En dag räknas som redan i appen när appen har tid samma datum för en kund med samma namn. Kundnamn jämförs utan hänsyn till stora och små bokstäver och utan mellanslag före och efter namnet.
+- Rader utan datum, rader utan kund och rader med Status Fakturerad som appen inte har räknas som nya dagar. De visas i förhandsgranskningen med en varning och är inte förkryssade från början.
 
 Exempel på de första raderna:
 

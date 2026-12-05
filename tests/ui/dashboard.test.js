@@ -718,6 +718,8 @@ const DIARY_TWO_NEW = [...DIARY_SAME, diaryRow('2026-12-04', 'Kund AB', 4), diar
 /** Svarar med dagboken på fliken Dagbok och med kostnaderna på alla andra. */
 const sheetsWith = (diary) => (req) => (decodeURIComponent(req.url).includes("'Dagbok'") ? { json: { values: diary } } : { json: { values: COSTS } });
 const diaryCalls = (app) => app.google.requests.filter((r) => r.host === 'sheets.googleapis.com' && decodeURIComponent(r.url).includes("'Dagbok'"));
+/** Läsningen av dagboken är klar: data-diary är none (ingen rad), shown (en rad) eller loading. */
+const diaryDone = (page, state) => page.locator(`.zb-dash[data-state="ready"][data-diary="${state}"]`).waitFor();
 const diaryLink = (page, name) => page.getByRole('link', { name });
 
 test('översikt: två nya dagar i dagboken ger en länk som hämtar och visar sammanfattningen i Import', async (t) => {
@@ -748,8 +750,7 @@ test('översikt: en ny dag i dagboken står i singular', async (t) => {
 test('översikt: inga nya dagar i dagboken ger ingen rad', async (t) => {
   const app = await open(t, { drive: 'connected', sheets: sheetsWith(DIARY_SAME) });
   await costsReady(app.page);
-  await waitFor(() => diaryCalls(app).length === 1);
-  await settle(app.page);
+  await diaryDone(app.page, 'none');
   assert.equal(await app.page.getByText('i dagboken').count(), 0);
   assert.equal(await app.page.locator('.zb-dash > :nth-child(2)').evaluate((n) => n.classList.contains('zb-dash__cards')), true);
   assert.deepEqual(app.errors, []);
@@ -760,7 +761,7 @@ test('översikt: inte ansluten eller inte inställt ger ingen rad och dagboken l
   const unset = await open(t, { sheets: sheetsWith(DIARY_TWO_NEW) });
   for (const app of [disconnected, unset]) {
     await costsReady(app.page, app === disconnected ? 'not_connected' : 'not_configured');
-    await settle(app.page);
+    await diaryDone(app.page, 'none');
     assert.equal(await app.page.getByText('i dagboken').count(), 0);
     assert.deepEqual(diaryCalls(app), []);
     assert.deepEqual(app.google.requests.filter((r) => r.host === 'sheets.googleapis.com'), []);
@@ -773,8 +774,7 @@ test('översikt: 401 vid läsningen av Dagbok ger ingen rad, och kostnaderna vis
   const app = await open(t, { drive: 'connected', sheets });
   const { page } = app;
   await costsReady(page);
-  await waitFor(() => diaryCalls(app).length === 1);
-  await settle(page);
+  await diaryDone(page, 'none');
   assert.equal(await page.getByText('i dagboken').count(), 0);
   assert.equal(await cardText(page, 'Kostnader i år'), 'KOSTNADER I ÅR 1 600,00 kr exkl. moms 1 rad behöver rättas');
   assert.deepEqual(app.errors, []);
@@ -789,20 +789,40 @@ test('översikt: saknade rubriker i Dagbok och ett fel i databasen ger ingen rad
   });
   for (const app of [missing, broken]) {
     await costsReady(app.page);
-    await waitFor(() => diaryCalls(app).length === 1);
-    await settle(app.page);
+    await diaryDone(app.page, 'none');
     assert.equal(await app.page.getByText('i dagboken').count(), 0);
     assert.equal(await app.page.locator('.zb-dash').getAttribute('data-state'), 'ready');
     assert.deepEqual(app.errors, []);
   }
 });
 
-async function waitFor(fn, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!fn()) {
-    if (Date.now() > end) throw new Error('väntade förgäves');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
-/** Ger sidan tid att rita om en rad skulle komma: två bildrutor. */
-const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+test('översikt: Anslut Drive läser också dagboken, och raden finns en gång', async (t) => {
+  const app = await open(t, { drive: 'disconnected', sheets: sheetsWith(DIARY_TWO_NEW) });
+  const { page } = app;
+  await costsReady(page, 'not_connected');
+  await diaryDone(page, 'none');
+  assert.equal(await page.getByText('i dagboken').count(), 0);
+  await page.locator('.zb-dash__drive').first().getByRole('button', { name: 'Anslut Drive' }).click();
+  await costsReady(page);
+  await diaryDone(page, 'shown');
+  assert.equal(await page.getByText('2 nya dagar i dagboken – Importera').count(), 1);
+  assert.equal(await page.locator('.zb-dash__diary').count(), 1);
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: 401 och sedan Anslut Drive igen ger raden en gång', async (t) => {
+  let denied = true;
+  const sheets = (req) => (denied ? { status: 401, json: {} } : sheetsWith(DIARY_TWO_NEW)(req));
+  const app = await open(t, { drive: 'connected', sheets });
+  const { page } = app;
+  await costsReady(page, 'error');
+  await diaryDone(page, 'none');
+  assert.equal(await page.locator('.zb-dash__diary').count(), 0);
+  denied = false;
+  await page.locator('.zb-dash__drive').first().getByRole('button', { name: /Anslut Drive/ }).click();
+  await costsReady(page);
+  await diaryDone(page, 'shown');
+  assert.equal(await page.locator('.zb-dash__diary').count(), 1);
+  assert.equal(await page.getByText('2 nya dagar i dagboken – Importera').count(), 1);
+  assert.deepEqual(app.errors, []);
+});

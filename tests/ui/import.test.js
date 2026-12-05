@@ -747,6 +747,22 @@ test('Hämta från Dagbok: nya dagar går till förhandsgranskningen och importe
   assert.deepEqual(app.errors, []);
 });
 
+test('Hämta från Dagbok: en import av hämtade dagar lämnar en inklistrad text i rutan', async (t) => {
+  const app = await openDrive(t);
+  const { page } = app;
+  await page.getByLabel('Klistra in dagboken').fill('ett påhittat utkast som inte förhandsgranskats');
+  await fetchButton(page).click();
+  await page.getByText('2 nya dagar i dagboken · 1 finns redan i appen').waitFor();
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: 'Visa november 2026 i Tid' }).waitFor();
+  assert.equal(await page.getByLabel('Klistra in dagboken').inputValue(), 'ett påhittat utkast som inte förhandsgranskats');
+  // En inklistrad förhandsgranskning töms som förut.
+  await preview(app, DIARY);
+  await importButton(page).click();
+  await page.getByRole('status').filter({ hasText: /Visa .* i Tid/ }).waitFor();
+  assert.equal(await page.getByLabel('Klistra in dagboken').inputValue(), '');
+});
+
 test('Hämta från Dagbok: en ny dag i singular', async (t) => {
   const { page } = await openDrive(t, { entries: [appEntry('2026-11-03', 480), appEntry('2026-11-04', 240)] });
   await fetchButton(page).click();
@@ -824,11 +840,14 @@ test('Hämta från Dagbok: ett fel från databasen visar felets text och knappen
 test('Hämta från Dagbok: ett oväntat fel ger "Något gick fel" och knappen släpps', async (t) => {
   const app = await openDrive(t);
   const { page } = app;
+  const logged = [];
+  page.on('console', (m) => { if (m.type() === 'error') logged.push(m.text()); });
   await page.route('**/rest/v1/time_entries?select=date,minutes*', (route) => route.fulfill({
     status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: '{}',
   }));
   await fetchButton(page).click();
   await page.getByText('Något gick fel. Försök igen.').waitFor();
+  assert.equal(logged.some((m) => m.includes('Dagboken gick inte att hämta')), true);
   assert.equal(await fetchButton(page).isEnabled(), true);
 });
 

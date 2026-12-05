@@ -57,7 +57,7 @@ export async function render(el, { api, google, today }) {
     const holders = draw(root, data, today);
     root.dataset.state = 'ready';
     readCosts(holders, data.invoices); // Översikt väntar inte på Google
-    readDiary(root.querySelector('h1'));
+    readDiary();
   }
 
   /**
@@ -65,16 +65,26 @@ export async function render(el, { api, google, today }) {
    * annat (inte ansluten, fel, saknade rubriker, inga nya dagar) ger ingen rad. Inget utrymme reserveras medan
    * den läses, så sidan flyttas en rad när den kommer. Länken hämtar i Import men importerar inget.
    */
-  async function readDiary(title) {
+  let diaryRead = 0;
+  async function readDiary() {
+    const mine = ++diaryRead;
+    root.dataset.diary = 'loading';
+    let n = 0;
     try {
       const result = await loadDiary(api, google);
-      if (result.status !== 'ok' || result.newCount <= 0 || !title.isConnected) return;
-      const n = result.newCount;
-      title.after(h('p', { class: 'zb-body zb-dash__diary' },
-        h('a', { href: '#/tid/import?hamta=1' }, `${n} ${n === 1 ? 'ny dag' : 'nya dagar'} i dagboken – Importera`)));
+      if (result.status === 'ok') n = result.newCount;
     } catch (err) {
       console.error('Dagboken gick inte att läsa', err);
     }
+    if (mine !== diaryRead || !root.isConnected) return; // en nyare läsning gäller
+    // Idempotent: en gammal rad ersätts, och tas bort när den nya läsningen inte visar några nya dagar.
+    root.querySelector('.zb-dash__diary')?.remove();
+    const title = root.querySelector('h1');
+    if (n > 0 && title) {
+      title.after(h('p', { class: 'zb-body zb-dash__diary' },
+        h('a', { href: '#/tid/import?hamta=1' }, `${n} ${n === 1 ? 'ny dag' : 'nya dagar'} i dagboken – Importera`)));
+    }
+    root.dataset.diary = n > 0 ? 'shown' : 'none';
   }
 
   /**
@@ -104,7 +114,7 @@ export async function render(el, { api, google, today }) {
     }
     if (result.status !== 'ok') {
       const box = (alert) => h('div', { class: 'zb-card zb-dash__drive' }, driveState(result, {
-        google, reload: () => readCosts(holders, invoices), connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
+        google, reload: () => { readDiary(); return readCosts(holders, invoices); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
       }));
       costs.replaceChildren(box(true));
       chart.replaceChildren(box(false)); // samma läge en gång till, utan att läsas upp igen

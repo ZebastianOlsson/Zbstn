@@ -166,6 +166,7 @@ export async function render(el, { api, google, setLeaveGuard, today, params = {
         return result;
       }, 'Hämtar…');
     } catch (err) {
+      if (!(err instanceof ApiError)) console.error('Dagboken gick inte att hämta', err);
       loaded = err instanceof ApiError
         ? { status: 'error', error: { message: err.message, code: 'api' } }
         : { status: 'failed' };
@@ -542,18 +543,20 @@ export async function render(el, { api, google, setLeaveGuard, today, params = {
       if (preview === p) refresh();
     }
     if (outcome.changed) return void showError(footer, FOUND_EXISTING);
-    imported(outcome);
+    imported(outcome, p.fromDrive);
   }
 
   /** Efter lyckad import: texten och förhandsgranskningen töms och resultatet visas med en länk till månaden. */
-  function imported({ totals, first }) {
+  function imported({ totals, first }, wasFromDrive) {
     preview = null;
     view = null;
     box.replaceChildren();
     driveSummary.textContent = '';
     driveBody.replaceChildren();
-    draft.text = '';
-    textarea.value = '';
+    if (!wasFromDrive) { // en hämtad förhandsgranskning rör inte det som ligger i textrutan
+      draft.text = '';
+      textarea.value = '';
+    }
     const [year, month] = first.split('-');
     done.replaceChildren(totals.doneText, ' ',
       h('a', { href: `#/tid?m=${year}-${month}` }, `Visa ${monthName(Number(month))} ${year} i Tid`));
