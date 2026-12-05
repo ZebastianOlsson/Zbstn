@@ -88,3 +88,9 @@ export function billingLabel(invoiceStatus) {
   if (invoiceStatus === 'draft') return 'Utkast';
   return 'Fakturerad';
 }
+
+// Intäkt = utfärdade och betalda fakturor samt kreditfakturor (negativa belopp) på fakturadatum.
+// `period` är 'ÅÅÅÅ' eller 'ÅÅÅÅ-MM'. Utkast ingår aldrig.
+export function countsAsRevenue(inv, period) {
+  return inv.status !== 'draft' && typeof inv.invoice_date === 'string' && inv.invoice_date.startsWith(period);
+}

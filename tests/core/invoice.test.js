@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   VAT_RATE_PERCENT, STATUS_LABEL, lineAmount, invoiceTotals, periodText, lineDescription,
-  paymentTermsText, previousMonth, dueDate, displayStatus, billingLabel,
+  paymentTermsText, previousMonth, dueDate, displayStatus, billingLabel, countsAsRevenue,
 } from '../../js/core/invoice.js';
 
 const readJson = (name) => JSON.parse(readFileSync(new URL(`../vectors/${name}`, import.meta.url), 'utf8'));
@@ -100,4 +100,17 @@ test('STATUS_LABEL och billingLabel', () => {
   assert.equal(billingLabel('draft'), 'Utkast');
   assert.equal(billingLabel('issued'), 'Fakturerad');
   assert.equal(billingLabel('paid'), 'Fakturerad');
+});
+
+test('countsAsRevenue: år och månad, utkast ingår aldrig', () => {
+  const inv = (status, invoice_date, extra = {}) => ({ status, invoice_date, ...extra });
+  assert.equal(countsAsRevenue(inv('issued', '2026-12-05'), '2026'), true);
+  assert.equal(countsAsRevenue(inv('paid', '2026-12-05'), '2026-12'), true);
+  assert.equal(countsAsRevenue(inv('paid', '2026-12-05'), '2026-11'), false);
+  assert.equal(countsAsRevenue(inv('paid', '2025-12-05'), '2026'), false);
+  assert.equal(countsAsRevenue(inv('draft', '2026-12-05'), '2026'), false);
+  assert.equal(countsAsRevenue(inv('draft', null), '2026'), false);
+  assert.equal(countsAsRevenue(inv('issued', null), '2026'), false);
+  assert.equal(countsAsRevenue(inv('issued', '2026-12-05', { is_credit_note: true }), '2026-12'), true);
+  assert.equal(countsAsRevenue(inv('paid', '2026-12-05', { is_credited: true }), '2026-12'), true);
 });
