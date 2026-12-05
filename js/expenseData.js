@@ -19,15 +19,15 @@ async function driveIds(api) {
  * Läser kostnaderna. Arket och mappen hämtas parallellt.
  * @returns {Promise<
  *   { status: 'ok', rows: object[], unmatchedReceipts: object[] }
- *   | { status: 'not_configured', missing: ('sheet'|'folder')[] }
+ *   | { status: 'not_configured', missing: ('sheet'|'folder'|'google')[] }  // 'google': klient-id:t i config.js är tomt
  *   | { status: 'not_connected' }
  *   | { status: 'missing_headers', missingHeaders: string[] }
  *   | { status: 'error', error: GoogleError }>}
  */
 export async function loadExpenses(api, google, today) {
   const { sheetId, folderId } = await driveIds(api);
-  const missing = [sheetId ? null : 'sheet', folderId ? null : 'folder'].filter(Boolean);
-  if (missing.length > 0 || !google.isConfigured()) return { status: 'not_configured', missing };
+  const missing = [sheetId ? null : 'sheet', folderId ? null : 'folder', google.isConfigured() ? null : 'google'].filter(Boolean);
+  if (missing.length > 0) return { status: 'not_configured', missing };
   if (!google.isConnected()) return { status: 'not_connected' };
 
   let values;

@@ -8,7 +8,7 @@ import { FLAG_TEXT, inPeriod, expenseTotals, byCategory } from '../core/expenses
 
 const MONTH = /^([0-9]{4})-(0[1-9]|1[0-2])$/;
 const YEAR = /^[0-9]{4}$/;
-const CONNECT_CODES = new Set(['expired', 'denied', 'popup']); // felen där Anslut Drive är rätt knapp
+const CONNECT_CODES = new Set(['not_connected', 'expired', 'denied', 'popup']); // felen där Anslut Drive är rätt knapp
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const money = (ore) => (ore === null || ore === undefined ? '' : formatKronor(ore));
@@ -84,16 +84,27 @@ export async function render(el, { api, google, navigate, params, today }) {
   async function load() {
     body.dataset.state = 'loading';
     body.replaceChildren(h('p', { class: 'zb-body zb-exp__loading', role: 'status' }, 'Hämtar kostnader från Drive…'));
-    const result = await loadExpenses(api, google, today);
+    let result;
+    try {
+      result = await loadExpenses(api, google, today);
+    } catch (err) {
+      console.error('Kostnader gick inte att läsa', err);
+      result = { status: 'failed' };
+    }
     if (!root.isConnected) return;
     body.replaceChildren(...view(result));
     body.dataset.state = result.status;
-    if (focusFix) {
+    if (focusFix && result.status === 'ok') {
       focusFix = false;
-      const section = body.querySelector('#att-ratta');
-      section?.scrollIntoView({ block: 'start' });
-      section?.focus({ preventScroll: true });
+      showFix();
     }
+  }
+
+  /** Flyttar fokus till Att rätta, om sektionen finns. */
+  function showFix() {
+    const section = body.querySelector('#att-ratta');
+    section?.scrollIntoView({ block: 'start' });
+    section?.focus({ preventScroll: true });
   }
 
   /** Meddelande och en knapp som ansluter Drive eller försöker igen. Ett misslyckat försök visas under knappen. */
@@ -117,7 +128,12 @@ export async function render(el, { api, google, navigate, params, today }) {
 
   function view(result) {
     switch (result.status) {
+      case 'failed':
+        return [stateBox('Något gick fel. Försök igen.', { connect: false, error: true })];
       case 'not_configured':
+        if (result.missing.length === 1 && result.missing[0] === 'google') {
+          return [h('p', { class: 'zb-body' }, 'Google-inloggningen är inte inställd än. ', h('a', { href: '#/installningar' }, 'Se Inställningar'), '.')];
+        }
         return [h('p', { class: 'zb-body' }, 'Välj kalkylarket och kvittomappen i ', h('a', { href: '#/installningar' }, 'Inställningar'), '.')];
       case 'not_connected':
         return [stateBox('Anslut Drive för att se kostnader.', { connect: true })];
@@ -138,6 +154,7 @@ export async function render(el, { api, google, navigate, params, today }) {
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.rowNumber - a.rowNumber));
     const fix = rows.filter((r) => r.flags.length > 0);
     const totals = expenseTotals(rows, { ...filter, category });
+    const skipped = shown.filter((r) => r.flags.some((c) => FLAG_TEXT[c].severity === 'error')).length;
 
     const parts = [];
     if (fix.length > 0) parts.push(fixSection(fix));
@@ -149,20 +166,25 @@ export async function render(el, { api, google, navigate, params, today }) {
       parts.push(h('p', { class: 'zb-body zb-dash__empty' },
         `Inga kostnader i ${periodText(period)}${category ? ` med kategorin ${category}` : ''}.`));
     } else {
-      parts.push(summary(totals), categories(byCategory(rows, filter)), section('Kostnadsrader', table(shown)));
+      parts.push(summary(totals, skipped), categories(byCategory(rows, filter)), section('Kostnadsrader', table(shown)));
     }
     parts.push(section('Kvitton utan rad', unmatchedReceipts.length > 0 ? unmatchedTable(unmatchedReceipts)
       : h('p', { class: 'zb-body zb-dash__empty' }, 'Alla kvitton i mappen har en rad.')));
     return parts;
   }
 
-  function summary(totals) {
+  function summary(totals, skipped) {
     const cell = (title, ore) => h('article', { class: 'zb-card zb-dash__card zb-exp__sum' },
       h('span', { class: 'zb-label zb-dash__cardtitle' }, title), h('span', { class: 'zb-dash__value' }, formatKronor(ore)));
     return h('div', { class: 'zb-exp__summary' },
       h('div', { class: 'zb-dash__cards' }, cell('Inkl. moms', totals.inclOre), cell('Moms', totals.vatOre),
         cell('Exkl. moms', totals.exOre)),
-      h('p', { class: 'zb-body zb-exp__count' }, count(totals.count)));
+      h('p', { class: 'zb-body zb-exp__count' }, count(totals.count)),
+      skipped > 0 ? h('p', { class: 'zb-body zb-exp__count' },
+        h('a', { href: '#att-ratta', onclick: (event) => {
+          event.preventDefault(); // ankaret får inte byta sida i adressen
+          showFix();
+        } }, `${skipped} ${skipped === 1 ? 'rad räknas' : 'rader räknas'} inte – se Att rätta`)) : null);
   }
 
   function categories(list) {

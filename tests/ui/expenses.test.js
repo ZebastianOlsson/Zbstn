@@ -178,8 +178,16 @@ test('kostnader: kolumnerna saknas i databasen räknas som inte inställda', asy
   assert.deepEqual(google.requests.filter((r) => r.host.endsWith('googleapis.com')), []);
 });
 
-test('kostnader: Googles inloggning inte inställd hänvisar också till Inställningar', async (t) => {
+test('kostnader: Googles inloggning inte inställd får egen mening med länk till Inställningar', async (t) => {
   const { page } = await open(t, { googleClientId: '', connected: false });
+  await page.getByText('Google-inloggningen är inte inställd än.').waitFor();
+  assert.equal(await page.getByText('Välj kalkylarket och kvittomappen').count(), 0);
+  await page.locator('.zb-exp__body').getByRole('link', { name: 'Se Inställningar' }).click();
+  await page.getByRole('heading', { name: 'Inställningar' }).waitFor();
+});
+
+test('kostnader: saknad länk och oinställd inloggning ger meningen om länkarna', async (t) => {
+  const { page } = await open(t, { googleClientId: '', connected: false, settings: { google_sheet_id: null, receipts_folder_id: null } });
   await page.getByText('Välj kalkylarket och kvittomappen i Inställningar.').waitFor();
 });
 
@@ -231,15 +239,50 @@ test('kostnader: saknad rubrik Momssats namnges', async (t) => {
   await page.getByText('Fliken Kostnader saknar rubrikerna: Momssats.').waitFor();
 });
 
-test('kostnader: Läs om från Drive hämtar arket igen', async (t) => {
-  const app = await open(t);
+test('kostnader: Läs om från Drive hämtar arket igen och visar det nya', async (t) => {
+  let values = VALUES;
+  const app = await open(t, { sheets: () => ({ json: { values } }) });
   await app.page.getByText('3 kostnader').waitFor();
   assert.equal(sheetCalls(app).length, 1);
+  values = [...VALUES, line('2026-12-01', 'Nyleverantören', 100, 25, 'Övrigt', 'kvitto-skrivbord.pdf')];
   await app.page.getByRole('button', { name: 'Läs om från Drive' }).click();
-  await app.page.getByRole('button', { name: 'Läs om från Drive' }).isEnabled();
-  for (const end = Date.now() + 3000; sheetCalls(app).length < 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+  await app.page.getByText('4 kostnader').waitFor();
+  await app.page.getByText('Nyleverantören').first().waitFor();
   assert.equal(sheetCalls(app).length, 2);
+});
+
+test('kostnader: ett oväntat fel vid omläsning visar fel och Försök igen i stället för att hänga', async (t) => {
+  const fileNamedNull = { id: 'FiL_009-iiiiiiii', name: null, mimeType: 'application/pdf' }; // gör att kontrollerna kastar
+  let broken = false;
+  const app = await open(t);
+  app.google.drive = (req) => {
+    const answer = driveTree(FOLDER)(req);
+    return broken ? { json: { files: [...answer.json.files, fileNamedNull] } } : answer;
+  };
   await app.page.getByText('3 kostnader').waitFor();
+  broken = true;
+  await app.page.getByRole('button', { name: 'Läs om från Drive' }).click();
+  await app.page.getByText('Något gick fel. Försök igen.').waitFor();
+  assert.equal(await app.page.getByText('Hämtar kostnader från Drive…').count(), 0);
+  assert.equal(await app.page.getByRole('button', { name: 'Läs om från Drive' }).isEnabled(), true);
+  broken = false;
+  await app.page.getByRole('button', { name: 'Försök igen' }).click();
+  await app.page.getByText('3 kostnader').waitFor();
+});
+
+test('kostnader: rader som inte räknas i perioden sägs i summeringen och länkar till Att rätta', async (t) => {
+  const { page } = await open(t);
+  await page.getByText('3 kostnader').waitFor();
+  const link = page.getByRole('link', { name: '1 rad räknas inte – se Att rätta' });
+  await link.click();
+  await page.waitForFunction(() => document.activeElement?.id === 'att-ratta');
+  assert.match(page.url(), /#\/kostnader$/);
+  // Raden med fel ligger i december, inte i mars: året har samma, men en period utan felrad har ingen rad.
+  const march = await open(t, { hash: '#/kostnader?m=2026-03' });
+  await march.page.getByText('1 kostnad', { exact: true }).waitFor();
+  assert.equal(await march.page.getByText('räknas inte').count(), 0);
+  const two = await open(t, { values: [...VALUES, line('2026-12-05', 'Felbutiken 2', 10, 'x', 'Övrigt', '')] });
+  await two.page.getByRole('link', { name: '2 rader räknas inte – se Att rätta' }).waitFor();
 });
 
 test('kostnader: menylänken ligger efter Fakturor', async (t) => {
