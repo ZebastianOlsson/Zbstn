@@ -975,3 +975,54 @@ test('Hämta från Dagbok: meddelandet om en tidigare import döljs när en ny h
   await page.getByText('Alla dagar i dagboken finns redan i appen.').waitFor();
   assert.equal(await doneMessage.isVisible(), false);
 });
+
+test('mobil: Logga ut under Mer frågar om osparad text, och Stanna behåller den', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await preview(app);
+  const nav = page.getByRole('navigation');
+  await nav.getByRole('button', { name: 'Mer' }).click();
+  await nav.getByRole('button', { name: 'Logga ut' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+  await dialog.getByRole('button', { name: 'Stanna' }).click();
+  assert.notEqual(await page.evaluate(() => localStorage.getItem('zb.session')), null);
+  assert.equal(await page.getByLabel('Klistra in dagboken').inputValue(), DIARY);
+  assert.deepEqual(app.errors, []);
+});
+
+test('mobil: förhandsgranskningen är kort utan sidledsspill och sista kortet går att nå', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await preview(app);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
+  const r = row(page, '2026-11-03');
+  // Varje värde har en synlig etikett, och fälten ligger under varandra i kortet.
+  const labels = await r.locator('td').evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
+  assert.deepEqual(labels, ['"Ta med"', '"Datum"', '"Timmar"', '"Anteckningar"', '"Flaggor"']);
+  const date = await r.getByLabel('Datum').boundingBox();
+  const hours = await r.getByLabel('Timmar').boundingBox();
+  assert.ok(hours.y > date.y + date.height - 1, 'Timmar ligger under Datum');
+  assert.ok(date.x >= 0 && date.x + date.width <= 390);
+  // Fälten går att använda.
+  await tick(page, '2026-11-14').click({ trial: true });
+  await r.getByLabel('Timmar').fill('5');
+  await r.getByLabel('Timmar').press('Enter');
+  assert.equal(await r.getByLabel('Timmar').inputValue(), '5');
+  // Det sista fältet kan rullas fram så att varken sidfoten eller bottenmenyn täcker det.
+  const last = page.getByLabel('Timmar').last();
+  await last.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const covered = await last.evaluate((el) => {
+    const b = el.getBoundingClientRect();
+    const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return top !== el;
+  });
+  assert.equal(covered, false);
+  const nav = await page.getByRole('navigation').boundingBox();
+  const box = await last.boundingBox();
+  assert.ok(box.y + box.height <= nav.y, 'sista kortet ligger ovanför bottenmenyn');
+  assert.deepEqual(app.errors, []);
+});

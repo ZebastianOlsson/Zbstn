@@ -29,15 +29,20 @@ export const routes = {
   '/installningar': () => import('./views/settings.js'),
 };
 
+/**
+ * Menyvalen i den ordning de visas på datorn. `more: true` lägger valet under Mer på smala skärmar (under 900 px),
+ * tillsammans med Logga ut. Nya val som inte får plats i bottenmenyn flaggas på samma sätt.
+ */
 const NAV = [
   { hash: '#/', label: 'Översikt' },
   { hash: '#/tid', label: 'Tid' },
-  { hash: '#/tid/import', label: 'Import' },
+  { hash: '#/tid/import', label: 'Import', more: true },
   { hash: '#/fakturor', label: 'Fakturor' },
   { hash: '#/kostnader', label: 'Kostnader' },
-  { hash: '#/kunder', label: 'Kunder' },
-  { hash: '#/installningar', label: 'Inställningar' },
+  { hash: '#/kunder', label: 'Kunder', more: true },
+  { hash: '#/installningar', label: 'Inställningar', more: true },
 ];
+const MORE_ID = 'zb-nav-more';
 
 /** '#/fakturor/12?status=issued' → { path: '/fakturor/12', query: { status: 'issued' } } */
 function parseHash(hash) {
@@ -107,9 +112,29 @@ function start() {
 
   function buildLayout() {
     const logout = h('button', { type: 'button', class: 'zb-nav__logout', onclick: async () => {
+      closeMore(false);
       if (await mayLeave(null)) api.signOut();
     } }, 'Logga ut');
-    const links = NAV.map((item) => h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label)));
+    // Valen ligger i en lista i datorns ordning. Under Mer ligger de flaggade valen och Logga ut; `--slot` är
+    // platsen uppifrån och ned i listan som öppnas ovanför knappen (längst ned = 0).
+    const moreCount = NAV.filter((item) => item.more).length + 1;
+    let moreIndex = 0;
+    const slot = () => ({ style: `--slot: ${moreCount - 1 - moreIndex++}` });
+    const moreItems = [];
+    const links = NAV.map((item) => {
+      if (!item.more) return h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label));
+      const li = h('li', { class: 'zb-nav__item--more', ...slot() }, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label));
+      moreItems.push(li);
+      return li;
+    });
+    const logoutItem = h('li', { class: 'zb-nav__item--more zb-nav__item--logout', ...slot() }, logout);
+    moreItems.push(logoutItem);
+    const moreButton = h('button', { type: 'button', class: 'zb-nav__morebtn', 'aria-expanded': 'false',
+      onclick: () => (moreOpen() ? closeMore(true) : openMore()) }, 'Mer');
+    links.push(h('li', { class: 'zb-nav__mer' }, moreButton), logoutItem);
+    // aria-controls pekar på listan under Mer: ett id för varje val som ligger där.
+    moreItems.forEach((li, i) => { li.id = `${MORE_ID}-${i}`; });
+    moreButton.setAttribute('aria-controls', moreItems.map((li) => li.id).join(' '));
     const reminder = h('div', { class: 'zb-reminder', role: 'status', hidden: true },
       h('span', {}, 'Det är mer än 30 dagar sedan du laddade ned en säkerhetskopia. '),
       h('a', { href: '#/installningar' }, 'Gå till Inställningar'));
@@ -117,10 +142,24 @@ function start() {
     const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' }, reminder, view);
     const nav = h('nav', { class: 'zb-nav zb-on-green', 'aria-label': 'Huvudmeny' },
       h('a', { href: START, class: 'zb-nav__brand' }, lockup()),
-      h('ul', { class: 'zb-nav__links' }, links),
-      logout);
+      h('ul', { class: 'zb-nav__links' }, links));
     root.replaceChildren(h('div', { class: 'zb-app' }, nav, main));
-    return { nav, main: view, reminder };
+    return { nav, main: view, reminder, moreButton, moreItems };
+  }
+
+  const moreOpen = () => layout?.moreButton.getAttribute('aria-expanded') === 'true';
+
+  function openMore() {
+    layout.moreButton.setAttribute('aria-expanded', 'true');
+    layout.nav.dataset.moreOpen = 'true';
+    layout.moreItems[0].querySelector('a, button').focus();
+  }
+
+  function closeMore(restoreFocus) {
+    if (!moreOpen()) return;
+    layout.moreButton.setAttribute('aria-expanded', 'false');
+    delete layout.nav.dataset.moreOpen;
+    if (restoreFocus) layout.moreButton.focus();
   }
 
   /**
@@ -142,6 +181,10 @@ function start() {
       if (link.getAttribute('href') === active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
+    // Står du på en sida under Mer markeras Mer, och listan stängs när sidan byts.
+    if (NAV.some((item) => item.more && item.hash === active)) layout.moreButton.dataset.active = 'true';
+    else delete layout.moreButton.dataset.active;
+    closeMore(false);
   }
 
   /**
@@ -265,6 +308,16 @@ function start() {
       if (location.hash !== target) return; // adressen har ändrats igen under frågan
     }
     render();
+  });
+  // Listan under Mer stängs med Esc (fokus tillbaka till Mer), vid klick utanför och när skärmen blir bred.
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && moreOpen()) closeMore(true);
+  });
+  document.addEventListener('click', (event) => {
+    if (moreOpen() && !layout.nav.contains(event.target)) closeMore(false);
+  });
+  window.matchMedia('(min-width: 900px)').addEventListener('change', (event) => {
+    if (event.matches) closeMore(false);
   });
   window.addEventListener('beforeunload', (event) => {
     if (!hasUnsaved(null)) return;

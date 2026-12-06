@@ -37,6 +37,7 @@ a { color: var(--zb-green); }
 .zb-nav__brand .zb-lockup { --size: 36px; }
 .zb-nav__brand:focus-visible,
 .zb-nav__link:focus-visible,
+.zb-nav__morebtn:focus-visible,
 .zb-nav__logout:focus-visible {
   outline: 2px solid var(--zb-yellow);
   outline-offset: 2px;
@@ -45,6 +46,7 @@ a { color: var(--zb-green); }
 .zb-nav__links { list-style: none; margin: 0; padding: 0; display: flex; }
 
 .zb-nav__link,
+.zb-nav__morebtn,
 .zb-nav__logout {
   display: block;
   font-family: var(--zb-font-body);
@@ -60,9 +62,11 @@ a { color: var(--zb-green); }
 }
 
 .zb-nav__link:hover,
+.zb-nav__morebtn:hover,
 .zb-nav__logout:hover { color: var(--zb-on-green); }
 
-.zb-nav__link[aria-current="page"] {
+.zb-nav__link[aria-current="page"],
+.zb-nav__morebtn[data-active] {
   color: var(--zb-on-green);
   font-weight: 600;
 }
@@ -82,7 +86,8 @@ a { color: var(--zb-green); }
     padding: 1.75rem 0 1.25rem;
   }
   .zb-nav__brand { margin: 0 1.5rem 2rem; }
-  .zb-nav__links { flex-direction: column; }
+  .zb-nav__links { flex-direction: column; flex: 1; }
+  .zb-nav__mer { display: none; }
   .zb-nav__link,
   .zb-nav__logout {
     padding: 0.7rem 1.5rem;
@@ -90,13 +95,13 @@ a { color: var(--zb-green); }
     text-align: left;
   }
   .zb-nav__link[aria-current="page"] { border-left-color: var(--zb-yellow); }
-  .zb-nav__logout { margin-top: auto; }
+  .zb-nav__item--logout { margin-top: auto; }
   .zb-main { margin-left: var(--zb-nav-width); padding: 2.5rem 3rem; }
 }
 
 /*
  * Mobil: listen längst ned. Hemindikatorns yta (safe-area) läggs till under listen, inte inuti den.
- * Logga ut ligger fast till höger; blir det för trångt rullas länkarna i sidled i stället.
+ * Fyra val och Mer ligger i listen. Valen med `more` i NAV och Logga ut ligger i en lista som öppnas ovanför Mer.
  */
 @media (max-width: 899.98px) {
   .zb-nav {
@@ -108,9 +113,10 @@ a { color: var(--zb-green); }
   .zb-nav__brand { flex: 0 0 auto; align-items: center; padding: 0 0.75rem; }
   .zb-nav__brand .zb-lockup { --size: 30px; }
   .zb-nav__brand .zb-wordmark { display: none; }
-  .zb-nav__links { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .zb-nav__links li { flex: 1 0 auto; display: flex; }
+  .zb-nav__links { flex: 1; min-width: 0; }
+  .zb-nav__links > li { flex: 1 1 0; display: flex; }
   .zb-nav__link,
+  .zb-nav__morebtn,
   .zb-nav__logout {
     flex: 1;
     display: flex;
@@ -121,8 +127,28 @@ a { color: var(--zb-green); }
     border-top: 3px solid transparent;
     border-bottom: 3px solid transparent;
   }
-  .zb-nav__logout { flex: 0 0 auto; }
-  .zb-nav__link[aria-current="page"] { border-top-color: var(--zb-yellow); }
+  .zb-nav__link[aria-current="page"],
+  .zb-nav__morebtn[data-active] { border-top-color: var(--zb-yellow); }
+  .zb-nav__links > .zb-nav__item--more { display: none; }
+  .zb-nav[data-more-open] .zb-nav__links > .zb-nav__item--more {
+    display: flex;
+    position: fixed;
+    right: max(0.5rem, env(safe-area-inset-right, 0px));
+    width: 12rem;
+    height: 3rem;
+    bottom: calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px) + var(--slot) * 3rem + 0.5rem);
+    background: var(--zb-green);
+    border-left: 3px solid transparent;
+  }
+  .zb-nav[data-more-open] .zb-nav__item--more .zb-nav__link,
+  .zb-nav[data-more-open] .zb-nav__item--more .zb-nav__logout {
+    justify-content: flex-start;
+    padding: 0 1rem;
+    border-top: 0;
+    border-bottom: 0;
+    font-size: var(--zb-size-small);
+  }
+  .zb-nav[data-more-open] .zb-nav__item--more:has([aria-current="page"]) { border-left-color: var(--zb-yellow); }
   .zb-main {
     padding: 1.25rem max(1rem, env(safe-area-inset-right, 0px))
       calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px) + 1.5rem) max(1rem, env(safe-area-inset-left, 0px));
@@ -130,13 +156,13 @@ a { color: var(--zb-green); }
 }
 
 /*
- * Smal telefon: tätare, så att alla länkar och Logga ut får plats bredvid varandra. Loggan göms här; länken
+ * Smal telefon: tätare, så att alla länkar och Mer får plats bredvid varandra. Loggan göms här; länken
  * Översikt leder till startsidan.
  */
 @media (max-width: 419.98px) {
   .zb-nav__brand { display: none; }
   .zb-nav__link,
-  .zb-nav__logout { padding: 0 0.25rem; font-size: 0.75rem; }
+  .zb-nav__morebtn { padding: 0 0.25rem; font-size: 0.75rem; }
 }
 
 /* ---------- Inloggning ---------- */
@@ -477,6 +503,52 @@ a { color: var(--zb-green); }
 /* Dator: sidfoten med knappen ligger kvar i nederkant när månaderna rullas förbi. */
 @media (min-width: 900px) {
   .zb-import__footer { position: sticky; bottom: 1rem; z-index: 1; }
+}
+
+/*
+ * Smal telefon: varje dag i förhandsgranskningen är ett kort med etikett framför varje värde (data-label).
+ * Rubrikraden göms för ögat men finns kvar för skärmläsare. Under listen ryms sista kortet med luft.
+ */
+@media (max-width: 599.98px) {
+  .zb-import { padding-bottom: 1rem; }
+  .zb-import__section { grid-template-columns: minmax(0, 1fr); }
+  .zb-import__table,
+  .zb-import__table tbody { display: block; min-width: 0; width: 100%; }
+  .zb-import__table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .zb-import__table tr {
+    display: block;
+    padding: 0.5rem 0;
+    border-top: 1px solid var(--zb-border);
+  }
+  .zb-import__table td {
+    display: grid;
+    grid-template-columns: 7.75rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.5rem;
+    width: auto;
+    padding: 0.35rem 0;
+    border-top: 0;
+    text-align: left;
+  }
+  .zb-import__table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    font-size: var(--zb-size-label);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--zb-text-muted);
+    padding-top: 0.45em;
+  }
+  .zb-import__table td.zb-import__flags:empty { display: none; }
+  .zb-import__table input[type="checkbox"] { margin: 0.2em 0 0; }
+  .zb-import__date,
+  .zb-import__hours { width: 100%; max-width: 12rem; }
 }
 
 /* ---------- Påminnelse om säkerhetskopia ---------- */

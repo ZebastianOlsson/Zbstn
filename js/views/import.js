@@ -410,12 +410,12 @@ export async function render(el, { api, google, setLeaveGuard, today, params = {
       } });
     const hours = h('input', { type: 'text', class: 'zb-import__hours', 'aria-label': 'Timmar', value: row.day.hoursText ?? '',
       inputmode: 'decimal', autocomplete: 'off', onchange: () => editDay(s, d, (day) => withHoursText(day, hours.value)) });
-    const flags = h('td', { class: 'zb-import__flags' });
+    const flags = h('td', { class: 'zb-import__flags', 'data-label': 'Flaggor' });
     const tr = h('tr', {},
-      h('td', { class: 'zb-import__tickcol' }, check),
-      h('td', {}, date),
-      h('td', {}, hours),
-      h('td', { class: 'zb-import__notes' }, notesList(row.day.notes)),
+      h('td', { class: 'zb-import__tickcol', 'data-label': 'Ta med' }, check),
+      h('td', { 'data-label': 'Datum' }, date),
+      h('td', { 'data-label': 'Timmar' }, hours),
+      h('td', { class: 'zb-import__notes', 'data-label': 'Anteckningar' }, notesList(row.day.notes)),
       flags);
     rows.set(`${s}:${d}`, { tr, check, flags });
     return tr;

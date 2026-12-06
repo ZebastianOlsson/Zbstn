@@ -146,24 +146,107 @@ test('mobilbredd: navigeringen ligger längst ned', async (t) => {
   assert.deepEqual(app.errors, []);
 });
 
-test('mobilbredd: alla länkar och Logga ut får plats i 390 px, och Logga ut syns även när det är trångt', async (t) => {
+test('mobilbredd: fyra val och Mer syns, resten ligger under Mer', async (t) => {
   const app = await openApp({ now: NOW });
   t.after(app.close);
   const { page } = app;
   const nav = page.getByRole('navigation');
   await nav.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  const boxes = async () => page.evaluate(() => [...document.querySelectorAll('.zb-nav__brand, .zb-nav__link, .zb-nav__logout')]
+  const visible = async (name) => nav.getByRole(name === 'Logga ut' || name === 'Mer' ? 'button' : 'link', { name, exact: true }).isVisible();
+  for (const name of ['Översikt', 'Tid', 'Fakturor', 'Kostnader', 'Mer']) assert.ok(await visible(name), name);
+  for (const name of ['Import', 'Kunder', 'Inställningar', 'Logga ut']) assert.ok(!(await visible(name)), `${name} ska vara dold`);
+  const boxes = await page.evaluate(() => [...document.querySelectorAll('.zb-nav__link, .zb-nav__morebtn')]
+    .filter((el) => el.offsetParent !== null)
     .map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim(), left: r.left, right: r.right }; }));
-  for (const box of await boxes()) {
-    assert.ok(box.left >= 0 && box.right <= 390 + 0.5, `${box.text}: ${box.left}–${box.right}`);
-  }
-  assert.equal(await page.evaluate(() => document.querySelector('.zb-nav').scrollWidth), 390);
+  for (const box of boxes) assert.ok(box.left >= 0 && box.right <= 390.5, `${box.text}: ${box.left}–${box.right}`);
 
-  // Smalare än så: länkarna kan rullas i sidled, men Logga ut ligger kvar synlig och går att klicka på.
-  await page.setViewportSize({ width: 320, height: 700 });
-  const logout = (await boxes()).find((b) => b.text === 'Logga ut');
-  assert.ok(logout.left >= 0 && logout.right <= 320 + 0.5, `Logga ut: ${logout.left}–${logout.right}`);
-  await nav.getByRole('button', { name: 'Logga ut' }).click({ trial: true });
+  const mer = nav.getByRole('button', { name: 'Mer' });
+  assert.equal(await mer.getAttribute('aria-expanded'), 'false');
+  await mer.click();
+  assert.equal(await mer.getAttribute('aria-expanded'), 'true');
+  for (const name of ['Import', 'Kunder', 'Inställningar', 'Logga ut']) assert.ok(await visible(name), name);
+  // Listan ligger ovanför knappen och inom skärmen.
+  for (const name of ['Import', 'Inställningar']) {
+    const box = await nav.getByRole('link', { name, exact: true }).boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844 - 64, name);
+  }
+  assert.deepEqual(app.errors, []);
+});
+
+test('mobilbredd: val under Mer navigerar, stänger listan och markerar Mer', async (t) => {
+  const app = await openApp({ now: NOW });
+  t.after(app.close);
+  const { page } = app;
+  const nav = page.getByRole('navigation');
+  await nav.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mer = nav.getByRole('button', { name: 'Mer' });
+  assert.equal(await mer.getAttribute('data-active'), null);
+  await mer.click();
+  await nav.getByRole('link', { name: 'Inställningar', exact: true }).click();
+  await page.getByRole('heading', { name: 'Inställningar' }).first().waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '#/installningar');
+  assert.equal(await mer.getAttribute('aria-expanded'), 'false');
+  assert.equal(await mer.getAttribute('data-active'), 'true');
+  assert.ok(!(await nav.getByRole('link', { name: 'Inställningar', exact: true }).isVisible()));
+  const top = await mer.evaluate((el) => getComputedStyle(el).borderTopColor);
+  const yellow = await page.evaluate(() => { const d = document.createElement('i'); d.style.color = 'var(--zb-yellow)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; });
+  assert.equal(top, yellow);
+  // En sida utanför Mer avmarkerar Mer.
+  await nav.getByRole('link', { name: 'Tid', exact: true }).click();
+  await nav.locator('a[aria-current="page"]', { hasText: 'Tid' }).waitFor();
+  assert.equal(await mer.getAttribute('data-active'), null);
+  assert.deepEqual(app.errors, []);
+});
+
+test('mobilbredd: Mer med tangentbord, Esc och klick utanför', async (t) => {
+  const app = await openApp({ now: NOW });
+  t.after(app.close);
+  const { page } = app;
+  const nav = page.getByRole('navigation');
+  await nav.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mer = nav.getByRole('button', { name: 'Mer' });
+  await mer.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await mer.getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Import');
+  assert.ok((await mer.getAttribute('aria-controls')).split(' ').every((id) => id !== ''));
+  await page.keyboard.press('Escape');
+  assert.equal(await mer.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Mer');
+  await mer.click();
+  await page.mouse.click(100, 200);
+  assert.equal(await mer.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(app.errors, []);
+});
+
+test('mobilbredd: ingen sida är bredare än skärmen', async (t) => {
+  for (const hash of ['#/', '#/kostnader']) {
+    const app = await openApp({ now: NOW, hash });
+    t.after(app.close);
+    await app.page.setViewportSize({ width: 390, height: 844 });
+    await app.page.getByRole('navigation').waitFor();
+    await app.page.getByRole('heading').first().waitFor();
+    assert.ok(await app.page.evaluate(() => document.documentElement.scrollWidth) <= 390, hash);
+  }
+});
+
+test('dator: Mer är dold och alla åtta val syns i samma ordning som förut', async (t) => {
+  const app = await openApp({ now: NOW });
+  t.after(app.close);
+  const { page } = app;
+  const nav = page.getByRole('navigation');
+  await nav.waitFor();
+  assert.ok(!(await nav.getByRole('button', { name: 'Mer' }).isVisible()));
+  const items = await page.evaluate(() => [...document.querySelectorAll('.zb-nav__links > li')]
+    .filter((li) => li.offsetParent !== null).map((li) => li.textContent.trim()));
+  assert.deepEqual(items, ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar', 'Logga ut']);
+  const ys = await page.evaluate(() => [...document.querySelectorAll('.zb-nav__links > li')]
+    .filter((li) => li.offsetParent !== null).map((li) => li.getBoundingClientRect().top));
+  assert.deepEqual([...ys].sort((a, b) => a - b), ys);
+  const logout = await nav.getByRole('button', { name: 'Logga ut' }).boundingBox();
+  assert.ok(logout.y + logout.height > 800 - 60, `Logga ut ligger längst ned: ${logout.y}`);
   assert.deepEqual(app.errors, []);
 });
