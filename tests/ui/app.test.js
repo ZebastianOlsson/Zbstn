@@ -13,6 +13,15 @@ async function waitFor(fn, ms = 5000) {
   throw new Error('Väntade förgäves');
 }
 
+/**
+ * Ändrar fönstret och väntar tills appen har flyttat valen under Mer: det sker i en matchMedia-händelse som kommer
+ * efter att storleken ändrats, och en Mer som öppnas före den stängs av händelsen.
+ */
+async function narrow(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.locator('#zb-nav-more li').first().waitFor({ state: 'attached' });
+}
+
 test('utan session visas inloggningen och inga JS-fel', async (t) => {
   const app = await openApp({ session: false, now: NOW });
   t.after(app.close);
@@ -135,7 +144,7 @@ test('mobilbredd: navigeringen ligger längst ned', async (t) => {
   assert.ok(desktop.height >= 800 - 1, `höjd ${desktop.height}`);
   assert.ok(desktop.width < 400, `bredd ${desktop.width}`);
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   const mobile = await nav.boundingBox();
   assert.equal(mobile.x, 0);
   assert.equal(Math.round(mobile.y + mobile.height), 844);
@@ -152,7 +161,7 @@ test('mobilbredd: fyra val och Mer syns, resten ligger under Mer', async (t) => 
   const { page } = app;
   const nav = page.getByRole('navigation');
   await nav.waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   const visible = async (name) => nav.getByRole(name === 'Logga ut' || name === 'Mer' ? 'button' : 'link', { name, exact: true }).isVisible();
   for (const name of ['Översikt', 'Tid', 'Fakturor', 'Kostnader', 'Mer']) assert.ok(await visible(name), name);
   for (const name of ['Import', 'Kunder', 'Inställningar', 'Logga ut']) assert.ok(!(await visible(name)), `${name} ska vara dold`);
@@ -180,7 +189,7 @@ test('mobilbredd: val under Mer navigerar, stänger listan och markerar Mer', as
   const { page } = app;
   const nav = page.getByRole('navigation');
   await nav.waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   const mer = nav.getByRole('button', { name: 'Mer' });
   assert.equal(await mer.getAttribute('data-active'), null);
   await mer.click();
@@ -206,7 +215,7 @@ test('mobilbredd: Mer med tangentbord, Esc och klick utanför', async (t) => {
   const { page } = app;
   const nav = page.getByRole('navigation');
   await nav.waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   const mer = nav.getByRole('button', { name: 'Mer' });
   await mer.focus();
   await page.keyboard.press('Enter');
@@ -226,7 +235,7 @@ test('mobilbredd: ingen sida är bredare än skärmen', async (t) => {
   for (const hash of ['#/', '#/kostnader']) {
     const app = await openApp({ now: NOW, hash });
     t.after(app.close);
-    await app.page.setViewportSize({ width: 390, height: 844 });
+    await narrow(app.page, 390, 844);
     await app.page.getByRole('navigation').waitFor();
     await app.page.getByRole('heading').first().waitFor();
     assert.ok(await app.page.evaluate(() => document.documentElement.scrollWidth) <= 390, hash);
@@ -257,7 +266,7 @@ test('mobilbredd: Mer och listan ryms vid 320 px, och tabbordningen i listan fö
   const { page } = app;
   const nav = page.getByRole('navigation');
   await nav.waitFor();
-  await page.setViewportSize({ width: 320, height: 700 });
+  await narrow(page, 320, 700);
   const mer = nav.getByRole('button', { name: 'Mer' });
   const mb = await mer.boundingBox();
   assert.ok(mb.x >= 0 && mb.x + mb.width <= 320.5);
@@ -292,7 +301,7 @@ test('mobilbredd: Stanna i Logga ut-frågan lämnar fokus på Mer', async (t) =>
   const { page } = app;
   const nav = page.getByRole('navigation');
   await nav.waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   await page.getByLabel('Standardtimpris (kr per timme)').fill('1 100');
   await nav.getByRole('button', { name: 'Mer' }).click();
   await nav.getByRole('button', { name: 'Logga ut' }).click();

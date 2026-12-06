@@ -54,8 +54,13 @@ async function open(t, {
   });
   t.after(app.close);
   if (connected) {
-    await app.page.evaluate(([token, expiresAt]) => sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt })),
-      [FAKE_GOOGLE_TOKEN, new Date(NOW).getTime() + 3600_000]);
+    // Token läggs in av ett startskript och inte av evaluate: den första sidladdningen kan annars hinna läsa
+    // tokenen och hämta arket innan omladdningen, och arket läses då två gånger.
+    await app.page.context().addInitScript(([token, expiresAt]) => {
+      if (sessionStorage.getItem('zb.seeded')) return;
+      sessionStorage.setItem('zb.seeded', '1');
+      sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt }));
+    }, [FAKE_GOOGLE_TOKEN, new Date(NOW).getTime() + 3600_000]);
     await app.page.reload();
   }
   return app;

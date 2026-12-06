@@ -78,6 +78,12 @@ async function preview(app, text = DIARY) {
   await app.page.getByRole('region', { name: 'Importera' }).waitFor();
 }
 
+/** Väntar tills appen har flyttat valen under Mer efter storleksändringen (sker i en matchMedia-händelse). */
+async function narrow(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.locator('#zb-nav-more li').first().waitFor({ state: 'attached' });
+}
+
 const section = (page, name) => page.getByRole('region', { name });
 const row = (page, date) => page.getByRole('row')
   .filter({ has: page.getByRole('checkbox', { name: `Ta med ${date}`, exact: true }) });
@@ -979,7 +985,7 @@ test('Hämta från Dagbok: meddelandet om en tidigare import döljs när en ny h
 test('mobil: Logga ut under Mer frågar om osparad text, och Stanna behåller den', async (t) => {
   const app = await open(t);
   const { page } = app;
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   await preview(app);
   const nav = page.getByRole('navigation');
   await nav.getByRole('button', { name: 'Mer' }).click();
@@ -995,7 +1001,7 @@ test('mobil: Logga ut under Mer frågar om osparad text, och Stanna behåller de
 test('mobil: förhandsgranskningen är kort utan sidledsspill och sista kortet går att nå', async (t) => {
   const app = await open(t);
   const { page } = app;
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   await preview(app);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
   const r = row(page, '2026-11-03');
@@ -1039,7 +1045,7 @@ test('mobil: etiketterna i korten bryts inte mitt i ett ord vid 390 och 320 px, 
   assert.ok(await page.getByRole('columnheader', { name: 'Anteckningar' }).count() > 0);
   assert.ok(await page.getByRole('cell').count() > 0);
   for (const width of [390, 320]) {
-    await page.setViewportSize({ width, height: 800 });
+    await narrow(page, width, 800);
     const broken = await page.evaluate(() => [...document.querySelectorAll('.zb-import__table td')].flatMap((td) => {
       const label = td.dataset.label;
       const probe = document.createElement('span');
@@ -1061,7 +1067,7 @@ test('mobil: etiketterna i korten bryts inte mitt i ett ord vid 390 och 320 px, 
 test('mobil: Mer-listan stängs vid klick på sidan du redan står på', async (t) => {
   const app = await open(t);
   const { page } = app;
-  await page.setViewportSize({ width: 390, height: 844 });
+  await narrow(page, 390, 844);
   const nav = page.getByRole('navigation');
   const mer = nav.getByRole('button', { name: 'Mer' });
   await mer.click();
