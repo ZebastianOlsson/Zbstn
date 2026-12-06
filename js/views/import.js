@@ -384,14 +384,14 @@ export async function render(el, { api, google, setLeaveGuard, today, params = {
       h('div', { class: 'zb-import__target' }, field('Kund', customer), field('Projekt', project)),
       sp.rows.length === 0 ? h('p', { class: 'zb-small zb-import__empty' }, 'Inga dagar under den här rubriken.')
       : h('div', { class: 'zb-import__tablewrap' },
-        h('table', { class: 'zb-import__table' },
-          h('thead', {}, h('tr', {},
-            h('th', { scope: 'col', class: 'zb-import__tickcol' }, 'Ta med'),
-            h('th', { scope: 'col', class: 'zb-import__datecol' }, 'Datum'),
-            h('th', { scope: 'col', class: 'zb-import__hourscol' }, 'Timmar'),
-            h('th', { scope: 'col' }, 'Anteckningar'),
-            h('th', { scope: 'col', class: 'zb-import__flagcol' }, 'Flaggor'))),
-          h('tbody', {}, sp.rows.map((row) => drawRow(p, row, rows))))));
+        h('table', { class: 'zb-import__table', role: 'table' },
+          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' },
+            h('th', { scope: 'col', role: 'columnheader', class: 'zb-import__tickcol' }, 'Ta med'),
+            h('th', { scope: 'col', role: 'columnheader', class: 'zb-import__datecol' }, 'Datum'),
+            h('th', { scope: 'col', role: 'columnheader', class: 'zb-import__hourscol' }, 'Timmar'),
+            h('th', { scope: 'col', role: 'columnheader' }, 'Anteckningar'),
+            h('th', { scope: 'col', role: 'columnheader', class: 'zb-import__flagcol' }, 'Flaggor'))),
+          h('tbody', { role: 'rowgroup' }, sp.rows.map((row) => drawRow(p, row, rows))))));
   }
 
   function drawRow(p, row, rows) {
@@ -410,12 +410,12 @@ export async function render(el, { api, google, setLeaveGuard, today, params = {
       } });
     const hours = h('input', { type: 'text', class: 'zb-import__hours', 'aria-label': 'Timmar', value: row.day.hoursText ?? '',
       inputmode: 'decimal', autocomplete: 'off', onchange: () => editDay(s, d, (day) => withHoursText(day, hours.value)) });
-    const flags = h('td', { class: 'zb-import__flags', 'data-label': 'Flaggor' });
-    const tr = h('tr', {},
-      h('td', { class: 'zb-import__tickcol', 'data-label': 'Ta med' }, check),
-      h('td', { 'data-label': 'Datum' }, date),
-      h('td', { 'data-label': 'Timmar' }, hours),
-      h('td', { class: 'zb-import__notes', 'data-label': 'Anteckningar' }, notesList(row.day.notes)),
+    const flags = h('td', { role: 'cell', class: 'zb-import__flags', 'data-label': 'Flaggor' });
+    const tr = h('tr', { role: 'row' },
+      h('td', { role: 'cell', class: 'zb-import__tickcol', 'data-label': 'Ta med' }, check),
+      h('td', { role: 'cell', 'data-label': 'Datum' }, date),
+      h('td', { role: 'cell', 'data-label': 'Timmar' }, hours),
+      h('td', { role: 'cell', class: 'zb-import__notes', 'data-label': 'Anteckningar' }, notesList(row.day.notes)),
       flags);
     rows.set(`${s}:${d}`, { tr, check, flags });
     return tr;

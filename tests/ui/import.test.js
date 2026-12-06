@@ -1002,6 +1002,10 @@ test('mobil: förhandsgranskningen är kort utan sidledsspill och sista kortet g
   // Varje värde har en synlig etikett, och fälten ligger under varandra i kortet.
   const labels = await r.locator('td').evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
   assert.deepEqual(labels, ['"Ta med"', '"Datum"', '"Timmar"', '"Anteckningar"', '"Flaggor"']);
+  // Ett kort utan flaggor visar ingen tom Flaggor-rad.
+  const flagCells = await page.locator('td.zb-import__flags').evaluateAll((tds) => tds.map((td) => [td.childNodes.length === 0, getComputedStyle(td).display]));
+  assert.ok(flagCells.some(([empty]) => empty), 'minst ett kort utan flaggor');
+  for (const [empty, display] of flagCells) assert.equal(display, empty ? 'none' : 'grid');
   const date = await r.getByLabel('Datum').boundingBox();
   const hours = await r.getByLabel('Timmar').boundingBox();
   assert.ok(hours.y > date.y + date.height - 1, 'Timmar ligger under Datum');
@@ -1025,4 +1029,45 @@ test('mobil: förhandsgranskningen är kort utan sidledsspill och sista kortet g
   const box = await last.boundingBox();
   assert.ok(box.y + box.height <= nav.y, 'sista kortet ligger ovanför bottenmenyn');
   assert.deepEqual(app.errors, []);
+});
+
+test('mobil: etiketterna i korten bryts inte mitt i ett ord vid 390 och 320 px, och tabellen behåller sina roller', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await preview(app);
+  assert.equal(await page.getByRole('table').first().getAttribute('role'), 'table');
+  assert.ok(await page.getByRole('columnheader', { name: 'Anteckningar' }).count() > 0);
+  assert.ok(await page.getByRole('cell').count() > 0);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const broken = await page.evaluate(() => [...document.querySelectorAll('.zb-import__table td')].flatMap((td) => {
+      const label = td.dataset.label;
+      const probe = document.createElement('span');
+      const cs = getComputedStyle(td, '::before');
+      probe.textContent = label;
+      probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font};letter-spacing:${cs.letterSpacing};text-transform:${cs.textTransform}`;
+      document.body.append(probe);
+      const need = probe.getBoundingClientRect().width;
+      probe.remove();
+      const col = parseFloat(getComputedStyle(td).gridTemplateColumns.split(' ')[0]);
+      return need > col + 0.5 ? [`${label}: ${need} > ${col}`] : [];
+    }));
+    assert.deepEqual(broken, [], `${width}`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= width, `${width} spill`);
+  }
+  assert.deepEqual(app.errors, []);
+});
+
+test('mobil: Mer-listan stängs vid klick på sidan du redan står på', async (t) => {
+  const app = await open(t);
+  const { page } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  const nav = page.getByRole('navigation');
+  const mer = nav.getByRole('button', { name: 'Mer' });
+  await mer.click();
+  await nav.getByRole('link', { name: 'Import', exact: true }).click();
+  assert.equal(await mer.getAttribute('aria-expanded'), 'false');
+  assert.equal(await mer.getAttribute('aria-current'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Mer');
+  assert.ok(!(await nav.getByRole('link', { name: 'Import', exact: true }).isVisible()));
 });

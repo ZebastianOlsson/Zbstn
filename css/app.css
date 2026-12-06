@@ -129,26 +129,31 @@ a { color: var(--zb-green); }
   }
   .zb-nav__link[aria-current="page"],
   .zb-nav__morebtn[data-active] { border-top-color: var(--zb-yellow); }
-  .zb-nav__links > .zb-nav__item--more { display: none; }
-  .zb-nav[data-more-open] .zb-nav__links > .zb-nav__item--more {
-    display: flex;
+  .zb-nav__mer { position: static; }
+  .zb-nav__more { display: none; list-style: none; margin: 0; padding: 0; }
+  .zb-nav[data-more-open] .zb-nav__more {
+    display: block;
     position: fixed;
     right: max(0.5rem, env(safe-area-inset-right, 0px));
-    width: 12rem;
-    height: 3rem;
-    bottom: calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px) + var(--slot) * 3rem + 0.5rem);
+    bottom: calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px) + 0.5rem);
+    width: min(12rem, calc(100vw - 1rem));
     background: var(--zb-green);
+  }
+  .zb-nav__more li {
+    display: flex;
+    height: 3rem;
+    margin: 0;
     border-left: 3px solid transparent;
   }
-  .zb-nav[data-more-open] .zb-nav__item--more .zb-nav__link,
-  .zb-nav[data-more-open] .zb-nav__item--more .zb-nav__logout {
+  .zb-nav__more .zb-nav__link,
+  .zb-nav__more .zb-nav__logout {
     justify-content: flex-start;
     padding: 0 1rem;
     border-top: 0;
     border-bottom: 0;
     font-size: var(--zb-size-small);
   }
-  .zb-nav[data-more-open] .zb-nav__item--more:has([aria-current="page"]) { border-left-color: var(--zb-yellow); }
+  .zb-nav__more li:has([aria-current="page"]) { border-left-color: var(--zb-yellow); }
   .zb-main {
     padding: 1.25rem max(1rem, env(safe-area-inset-right, 0px))
       calc(var(--zb-nav-height) + env(safe-area-inset-bottom, 0px) + 1.5rem) max(1rem, env(safe-area-inset-left, 0px));
@@ -528,7 +533,7 @@ a { color: var(--zb-green); }
   }
   .zb-import__table td {
     display: grid;
-    grid-template-columns: 7.75rem minmax(0, 1fr);
+    grid-template-columns: 8.25rem minmax(0, 1fr);
     align-items: start;
     gap: 0.5rem;
     width: auto;
@@ -541,7 +546,8 @@ a { color: var(--zb-green); }
     font-weight: 600;
     font-size: var(--zb-size-label);
     text-transform: uppercase;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.06em;
+    overflow-wrap: normal;
     color: var(--zb-text-muted);
     padding-top: 0.45em;
   }

@@ -250,3 +250,53 @@ test('dator: Mer är dold och alla åtta val syns i samma ordning som förut', a
   assert.ok(logout.y + logout.height > 800 - 60, `Logga ut ligger längst ned: ${logout.y}`);
   assert.deepEqual(app.errors, []);
 });
+
+test('mobilbredd: Mer och listan ryms vid 320 px, och tabbordningen i listan följer det som syns', async (t) => {
+  const app = await openApp({ now: NOW });
+  t.after(app.close);
+  const { page } = app;
+  const nav = page.getByRole('navigation');
+  await nav.waitFor();
+  await page.setViewportSize({ width: 320, height: 700 });
+  const mer = nav.getByRole('button', { name: 'Mer' });
+  const mb = await mer.boundingBox();
+  assert.ok(mb.x >= 0 && mb.x + mb.width <= 320.5);
+  await mer.click();
+  const popup = await page.locator('#zb-nav-more').boundingBox();
+  assert.ok(popup.x >= 0 && popup.x + popup.width <= 320 && popup.y >= 0 && popup.y + popup.height <= 700 - 64);
+  assert.equal(await mer.getAttribute('aria-controls'), 'zb-nav-more');
+  const order = [];
+  for (let i = 0; i < 4; i += 1) {
+    order.push(await page.evaluate(() => document.activeElement.textContent));
+    await page.keyboard.press('Tab');
+  }
+  assert.deepEqual(order, ['Import', 'Kunder', 'Inställningar', 'Logga ut']);
+  // Fokus ut ur listan stänger den.
+  await page.keyboard.press('Tab');
+  assert.equal(await mer.getAttribute('aria-expanded'), 'false');
+});
+
+test('dator: tangentbordsordningen är samma som förut', async (t) => {
+  const app = await openApp({ now: NOW });
+  t.after(app.close);
+  const { page } = app;
+  await page.getByRole('navigation').waitFor();
+  const dom = await page.evaluate(() => [...document.querySelectorAll('.zb-nav a, .zb-nav button')]
+    .filter((el) => el.offsetParent !== null).map((el) => el.textContent.trim()));
+  assert.deepEqual(dom.slice(-8), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar', 'Logga ut']);
+});
+
+test('mobilbredd: Stanna i Logga ut-frågan lämnar fokus på Mer', async (t) => {
+  const app = await openApp({ now: NOW, hash: '#/installningar' });
+  t.after(app.close);
+  const { page } = app;
+  const nav = page.getByRole('navigation');
+  await nav.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel('Standardtimpris (kr per timme)').fill('1 100');
+  await nav.getByRole('button', { name: 'Mer' }).click();
+  await nav.getByRole('button', { name: 'Logga ut' }).click();
+  await page.getByRole('button', { name: 'Stanna' }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Mer');
+});

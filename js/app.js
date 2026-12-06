@@ -112,29 +112,40 @@ function start() {
 
   function buildLayout() {
     const logout = h('button', { type: 'button', class: 'zb-nav__logout', onclick: async () => {
-      closeMore(false);
+      closeMore(true);
       if (await mayLeave(null)) api.signOut();
     } }, 'Logga ut');
-    // Valen ligger i en lista i datorns ordning. Under Mer ligger de flaggade valen och Logga ut; `--slot` är
-    // platsen uppifrån och ned i listan som öppnas ovanför knappen (längst ned = 0).
-    const moreCount = NAV.filter((item) => item.more).length + 1;
-    let moreIndex = 0;
-    const slot = () => ({ style: `--slot: ${moreCount - 1 - moreIndex++}` });
-    const moreItems = [];
-    const links = NAV.map((item) => {
-      if (!item.more) return h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label));
-      const li = h('li', { class: 'zb-nav__item--more', ...slot() }, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label));
-      moreItems.push(li);
-      return li;
-    });
-    const logoutItem = h('li', { class: 'zb-nav__item--more zb-nav__item--logout', ...slot() }, logout);
-    moreItems.push(logoutItem);
-    const moreButton = h('button', { type: 'button', class: 'zb-nav__morebtn', 'aria-expanded': 'false',
+    // Ett val i NAV med `more` ligger under Mer på smala skärmar. Placeringen görs av placeNav: på datorn ligger
+    // alla val i en lista i NAV:s ordning (så att tangentbordsordningen följer det som syns), på smala skärmar
+    // ligger de flaggade valen och Logga ut i listan under Mer, i den ordning de visas.
+    const entries = NAV.map((item) => ({
+      more: Boolean(item.more),
+      li: h('li', {}, h('a', { href: item.hash, class: 'zb-nav__link' }, item.label)),
+    }));
+    const logoutItem = h('li', { class: 'zb-nav__item--logout' }, logout);
+    const popup = h('ul', { class: 'zb-nav__more', id: MORE_ID });
+    const moreButton = h('button', { type: 'button', class: 'zb-nav__morebtn', 'aria-expanded': 'false', 'aria-controls': MORE_ID,
       onclick: () => (moreOpen() ? closeMore(true) : openMore()) }, 'Mer');
-    links.push(h('li', { class: 'zb-nav__mer' }, moreButton), logoutItem);
-    // aria-controls pekar på listan under Mer: ett id för varje val som ligger där.
-    moreItems.forEach((li, i) => { li.id = `${MORE_ID}-${i}`; });
-    moreButton.setAttribute('aria-controls', moreItems.map((li) => li.id).join(' '));
+    const merItem = h('li', { class: 'zb-nav__mer' }, moreButton, popup);
+    const list = h('ul', { class: 'zb-nav__links' });
+    const placeNav = () => {
+      if (window.matchMedia('(min-width: 900px)').matches) {
+        popup.replaceChildren();
+        list.replaceChildren(...entries.map((e) => e.li), logoutItem, merItem);
+      } else {
+        popup.replaceChildren(...entries.filter((e) => e.more).map((e) => e.li), logoutItem);
+        list.replaceChildren(...entries.filter((e) => !e.more).map((e) => e.li), merItem);
+      }
+    };
+    placeNav();
+    // Ett klick på ett val under Mer stänger listan, också när valet är sidan du redan står på.
+    popup.addEventListener('click', (event) => {
+      if (event.target.closest('a')) closeMore(true);
+    });
+    // Fokus som lämnar Mer och listan stänger listan.
+    merItem.addEventListener('focusout', (event) => {
+      if (event.relatedTarget && !merItem.contains(event.relatedTarget)) closeMore(false);
+    });
     const reminder = h('div', { class: 'zb-reminder', role: 'status', hidden: true },
       h('span', {}, 'Det är mer än 30 dagar sedan du laddade ned en säkerhetskopia. '),
       h('a', { href: '#/installningar' }, 'Gå till Inställningar'));
@@ -142,9 +153,9 @@ function start() {
     const main = h('main', { class: 'zb-main', id: 'zb-main', tabindex: '-1' }, reminder, view);
     const nav = h('nav', { class: 'zb-nav zb-on-green', 'aria-label': 'Huvudmeny' },
       h('a', { href: START, class: 'zb-nav__brand' }, lockup()),
-      h('ul', { class: 'zb-nav__links' }, links));
+      list);
     root.replaceChildren(h('div', { class: 'zb-app' }, nav, main));
-    return { nav, main: view, reminder, moreButton, moreItems };
+    return { nav, main: view, reminder, moreButton, popup, placeNav };
   }
 
   const moreOpen = () => layout?.moreButton.getAttribute('aria-expanded') === 'true';
@@ -152,7 +163,7 @@ function start() {
   function openMore() {
     layout.moreButton.setAttribute('aria-expanded', 'true');
     layout.nav.dataset.moreOpen = 'true';
-    layout.moreItems[0].querySelector('a, button').focus();
+    layout.popup.querySelector('a, button').focus();
   }
 
   function closeMore(restoreFocus) {
@@ -182,8 +193,13 @@ function start() {
       else link.removeAttribute('aria-current');
     }
     // Står du på en sida under Mer markeras Mer, och listan stängs när sidan byts.
-    if (NAV.some((item) => item.more && item.hash === active)) layout.moreButton.dataset.active = 'true';
-    else delete layout.moreButton.dataset.active;
+    if (NAV.some((item) => item.more && item.hash === active)) {
+      layout.moreButton.dataset.active = 'true';
+      layout.moreButton.setAttribute('aria-current', 'true');
+    } else {
+      delete layout.moreButton.dataset.active;
+      layout.moreButton.removeAttribute('aria-current');
+    }
     closeMore(false);
   }
 
@@ -317,7 +333,9 @@ function start() {
     if (moreOpen() && !layout.nav.contains(event.target)) closeMore(false);
   });
   window.matchMedia('(min-width: 900px)').addEventListener('change', (event) => {
-    if (event.matches) closeMore(false);
+    if (!layout) return;
+    closeMore(false);
+    layout.placeNav();
   });
   window.addEventListener('beforeunload', (event) => {
     if (!hasUnsaved(null)) return;
