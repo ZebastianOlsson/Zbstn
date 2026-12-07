@@ -39,7 +39,7 @@ test('rutor 21, 22, 30, 48, 49 med svensk, EU- och icke-EU-rad', () => {
   assert.equal(r.skipped, 0);
 });
 
-test('felrad inom året ger skipped; felrad i annat år och utan datum gör det inte', () => {
+test('felrad inom året och rader utan giltigt datum ger skipped; felrad i annat år gör det inte', () => {
   const rows = sheet(
     line('2026-02-01', 125, 25, '', ''),
     line('2026-02-02', 'x', 25, '', ''),
@@ -47,8 +47,14 @@ test('felrad inom året ger skipped; felrad i annat år och utan datum gör det 
     line('', 125, 25, '', ''),
   );
   const r = vatReport([], rows, '2026');
-  assert.equal(r.skipped, 1);
+  assert.equal(r.skipped, 2); // raden med fel belopp och raden utan datum
   assert.equal(r.box48, 2500);
+});
+
+test('rader med ogiltigt eller saknat datum räknas i skipped, och i varje år', () => {
+  const rows = sheet(line('2026-13-05', 125, 25, '', ''), line('', 125, 25, '', ''), line('2026-02-01', 125, 25, '', ''));
+  for (const year of ['2026', '2025']) assert.equal(vatReport([], rows, year).skipped, 2, year);
+  assert.equal(vatReport([], rows, '2026').box48, 2500);
 });
 
 test('rows null ger null i Drive-rutorna', () => {

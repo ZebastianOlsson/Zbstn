@@ -1,7 +1,7 @@
 // Moms: rutorna i momsdeklarationen för ett kalenderår, och en tabell per månad. Siffrorna räknas i core/vat.js.
 // Fakturorna kommer från databasen och ritas först. Kostnaderna läses från Drive efteråt, och utan dem visas
 // aldrig ruta 21, 22, 30, 48 eller 49 (driveState säger i stället vad som saknas).
-import { h } from '../ui.js';
+import { h, busy } from '../ui.js';
 import { formatKronor, monthName } from '../core/format.js';
 import { vatReport } from '../core/vat.js';
 import { loadExpenses } from '../expenseData.js';
@@ -15,14 +15,15 @@ const INVOICE_SELECT = 'select=id,status,invoice_date,amount_ex_vat_ore,vat_ore&
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** ctx = { api, google, navigate, params: { ar? }, today } */
-export async function render(el, { api, google, navigate, params, today }) {
+export async function render(el, ctx) {
+  const { api, google, navigate, params, today } = ctx;
   const year = YEAR.test(params.ar ?? '') ? params.ar : today.slice(0, 4);
   const invoicesHref = `#/fakturor?fakturaar=${year}`;
   const costsHref = `#/kostnader?ar=${year}`;
   const fixHref = `#/kostnader?ar=${year}&visa=att-ratta`;
 
   const yearSelect = h('select', { id: 'moms-ar', name: 'ar', onchange: () => navigate(`#/moms?ar=${yearSelect.value}`) });
-  const reload = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost', hidden: true, onclick: () => readCosts() }, 'Läs om från Drive');
+  const reload = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost', hidden: true, onclick: () => busy(reload, readCosts, 'Läser…') }, 'Läs om från Drive');
   const body = h('div', { class: 'zb-exp__body' });
   const root = h('div', { class: 'zb-dash zb-vat', 'data-state': 'loading' },
     h('h1', { class: 'zb-h2' }, 'Moms'),
@@ -44,7 +45,8 @@ export async function render(el, { api, google, navigate, params, today }) {
   } catch (err) {
     if (!root.isConnected) return;
     root.dataset.state = 'error';
-    body.replaceChildren(h('div', { class: 'zb-error', role: 'alert' }, 'Fakturorna gick inte att hämta. Försök igen senare.'));
+    body.replaceChildren(h('div', { class: 'zb-error', role: 'alert' }, 'Fakturorna gick inte att hämta. ',
+      h('button', { type: 'button', class: 'zb-btn zb-btn--ghost', onclick: () => render(el, ctx) }, 'Försök igen')));
     console.error('Fakturorna gick inte att hämta', err);
     return;
   }

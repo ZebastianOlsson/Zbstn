@@ -181,7 +181,7 @@ function parseRow(rowNumber, cell) {
 
 // Utländskt köp: beloppet är utan svensk moms, och den omvända momsen räknas på det.
 function foreignRow(rowNumber, cell, { flags, date, amountInclOre, amount, vatRate, vatGiven, foreign }) {
-  if (vatRate === 12 || vatRate === 6) flags.push(EXPENSE_FLAG.foreign_rate);
+  if (vatRate === 12 || vatRate === 6 || vatRate === 0) flags.push(EXPENSE_FLAG.foreign_rate);
   if (vatGiven) {
     const given = kronorToOre(cell('Moms'));
     if (given === null) flags.push(EXPENSE_FLAG.invalid_vat);

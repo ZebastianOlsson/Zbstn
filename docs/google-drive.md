@@ -82,7 +82,7 @@ Exempel på de första raderna:
 
 ## Utländska köp i fliken Kostnader
 
-Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25 eller 0, och appen räknar den omvända momsen själv.
+Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25, och appen räknar den omvända momsen själv. Kolumnen är bara för **tjänster**, till exempel licenser och prenumerationer. Varor som köps från utlandet hanteras inte, så stäm av dem med din redovisningskonsult.
 
 ## Om något inte fungerar
 

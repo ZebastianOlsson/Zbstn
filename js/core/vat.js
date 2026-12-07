@@ -5,6 +5,7 @@ import { isCounted, inPeriod } from './expenses.js';
 
 const sum = (items, pick) => items.reduce((total, item) => total + pick(item), 0);
 
+// skipped = rader som inte räknas: inom året, och rader utan giltigt datum (de hör till alla år).
 // rows är null när kostnaderna inte har kunnat läsas. Då är allt som beror på dem null.
 export function vatReport(invoices, rows, year) {
   const counted = invoices.filter((inv) => countsAsRevenue(inv, year));
@@ -13,6 +14,8 @@ export function vatReport(invoices, rows, year) {
 
   const inYear = rows === null ? [] : rows.filter((row) => inPeriod(row, { year }));
   const costs = inYear.filter(isCounted);
+  // Rader utan giltigt datum hör till inget år och räknas aldrig, men får inte falla bort tyst.
+  const undated = rows === null ? [] : rows.filter((row) => row.date === null && !isCounted(row));
   const eu = costs.filter((row) => row.foreign === 'eu');
   const nonEu = costs.filter((row) => row.foreign === 'non_eu');
 
@@ -44,7 +47,7 @@ export function vatReport(invoices, rows, year) {
     box30,
     box48,
     box49: box10 + box30 - box48,
-    skipped: inYear.length - costs.length,
+    skipped: inYear.length - costs.length + undated.length,
     months,
   };
 }

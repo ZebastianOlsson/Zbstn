@@ -134,7 +134,7 @@ test('moms: inte ansluten visar bara 05 och 10 och Anslut Drive, och efter anslu
   assert.deepEqual(await boxNumbers(page), ['05', '10']);
   assert.equal(await page.locator('table.zb-vat__months').count(), 0);
   const body = await page.locator('main').innerText();
-  assert.doesNotMatch(body, /48|49|Moms att betala|Moms att få tillbaka/);
+  assert.doesNotMatch(body, /Ruta 4[89]|Moms att betala|Moms att få tillbaka/);
   assert.equal(await page.locator('.zb-vat__footer').count(), 1);
   assert.doesNotMatch(await page.locator('main').innerText(), /null|undefined/);
   await page.getByRole('button', { name: 'Anslut Drive' }).click();
@@ -147,7 +147,7 @@ test('moms: inte inställt visar bara 05 och 10 och en länk till Inställningar
   await page.getByRole('link', { name: 'Inställningar', exact: true }).first().waitFor();
   await settled(page);
   assert.deepEqual(await boxNumbers(page), ['05', '10']);
-  assert.doesNotMatch(await page.locator('main').innerText(), /48|49/);
+  assert.doesNotMatch(await page.locator('main').innerText(), /Ruta 4[89]|Moms att/);
 });
 
 test('moms: 401 vid läsning visar inga Drive-rutor, och inte heller efter ett misslyckat Läs om', async (t) => {
@@ -160,7 +160,7 @@ test('moms: 401 vid läsning visar inga Drive-rutor, och inte heller efter ett m
   await page.getByText('Anslut Drive igen.').waitFor();
   assert.deepEqual(await boxNumbers(page), ['05', '10']);
   assert.equal(await page.locator('table.zb-vat__months').count(), 0);
-  assert.doesNotMatch(await page.locator('main').innerText(), /48|49/);
+  assert.doesNotMatch(await page.locator('main').innerText(), /Ruta 4[89]|Moms att/);
 });
 
 test('moms: årsväljaren, ar=2025 visar 2025 och ett ogiltigt år blir innevarande år', async (t) => {
@@ -192,4 +192,30 @@ test('moms: menyvalet ligger efter Kostnader på datorn och under Mer på mobil'
   assert.equal(await nav.getByRole('link', { name: 'Moms', exact: true }).isVisible(), false);
   await nav.getByRole('button', { name: 'Mer' }).click();
   assert.equal(await nav.getByRole('link', { name: 'Moms', exact: true }).isVisible(), true);
+});
+
+test('moms: en kostnadsrad utan giltigt datum räknas i raden om rader som inte räknas, och syns under Att rätta', async (t) => {
+  const { page } = await open(t, { values: [HEADER, line('2026-05-10', 'Leverantör AB', 1250, 25), line('2026-13-05', 'Datumfelet', 100, 25)] });
+  await settled(page);
+  const link = page.getByRole('link', { name: '1 kostnadsrad räknas inte – se Att rätta' });
+  await link.waitFor();
+  await link.click();
+  await page.getByRole('heading', { name: 'Att rätta' }).waitFor();
+  assert.match(await page.locator('.zb-exp__fixlist').innerText(), /Datumfelet/);
+});
+
+test('moms: när fakturorna inte går att hämta finns Försök igen, och den läser på nytt', async (t) => {
+  let down = true;
+  const app = await openApp({
+    hash: '#/moms', now: NOW,
+    routes: [{ path: /^\/rest\/v1\/invoice_list\?/, reply: (req) => (down ? { status: 500, json: { message: 'x' } } : { json: /offset=[1-9]/.test(req.path) ? [] : INVOICES }) }],
+  });
+  t.after(app.close);
+  const { page } = app;
+  await page.getByRole('button', { name: 'Försök igen' }).waitFor();
+  assert.deepEqual(await boxNumbers(page), []);
+  down = false;
+  await page.getByRole('button', { name: 'Försök igen' }).click();
+  await box(page, '05').waitFor();
+  assert.equal(await boxText(page, '05'), 'Ruta 05 Momspliktig försäljning 13 000,00 kr');
 });
