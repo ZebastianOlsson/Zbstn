@@ -17,6 +17,8 @@ export const EXPENSE_FLAG = {
   receipt_ambiguous: 'receipt_ambiguous',
   vat_differs: 'vat_differs',
   future_date: 'future_date',
+  invalid_foreign: 'invalid_foreign',
+  foreign_has_vat: 'foreign_has_vat',
 };
 
 export const FLAG_TEXT = {
@@ -36,6 +38,13 @@ export const FLAG_TEXT = {
     message: 'Momsen skiljer sig mer än 1 kr från den föreslagna.',
   },
   future_date: { severity: 'warning', label: 'Framtida datum', message: 'Datumet ligger efter idag.' },
+  invalid_foreign: {
+    severity: 'error', label: 'Fel utländskt köp', message: 'Utländskt köp ska vara EU eller Utanför EU.',
+  },
+  foreign_has_vat: {
+    severity: 'warning', label: 'Svensk moms på utländskt köp',
+    message: 'Utländskt köp ska inte ha svensk moms på kvittot.',
+  },
 };
 
 const MAX_ORE = 10_000_000_000; // 100 000 000 kr, som parseKronor
@@ -90,6 +99,8 @@ export function suggestedVatOre(amountInclOre, vatRate) {
   return divRound(amountInclOre * vatRate, 100 + vatRate);
 }
 
+const FOREIGN = { 'eu': 'eu', 'utanför eu': 'non_eu' };
+
 function parseDate(cell) {
   if (typeof cell === 'number') {
     const iso = serialDateToIso(cell);
@@ -135,7 +146,12 @@ function parseRow(rowNumber, cell) {
   const vatRate = parseVatRate(cell('Momssats'));
   if (vatRate === null) flags.push(EXPENSE_FLAG.invalid_vat_rate);
 
+  const foreignText = text(cell('Utländskt köp')).toLowerCase();
+  const foreign = FOREIGN[foreignText] ?? null;
+  if (foreignText !== '' && foreign === null) flags.push(EXPENSE_FLAG.invalid_foreign);
+
   const vatGiven = !isEmpty(cell('Moms'));
+  if (foreign !== null) return foreignRow(rowNumber, cell, { flags, date, amountInclOre, amount, vatRate, vatGiven, foreign });
   const suggested = amount !== null && vatRate !== null ? suggestedVatOre(amount, vatRate) : null;
   let vatOre = null;
   if (vatGiven) {
@@ -149,19 +165,45 @@ function parseRow(rowNumber, cell) {
     vatOre = suggested;
   }
 
+  return buildRow(rowNumber, cell, {
+    date, amountInclOre, vatRate, vatOre, vatGiven,
+    exVatOre: amount !== null && vatOre !== null ? amount - vatOre : null,
+    foreign: null, reverseVatOre: 0, flags,
+  });
+}
+
+// Utländskt köp: beloppet är utan svensk moms, och den omvända momsen räknas på det.
+function foreignRow(rowNumber, cell, { flags, date, amountInclOre, amount, vatRate, vatGiven, foreign }) {
+  if (vatGiven) {
+    const given = kronorToOre(cell('Moms'));
+    if (given === null) flags.push(EXPENSE_FLAG.invalid_vat);
+    else if (given !== 0) flags.push(EXPENSE_FLAG.foreign_has_vat);
+  }
+  return buildRow(rowNumber, cell, {
+    date, amountInclOre, vatRate, vatOre: amount === null ? null : 0, vatGiven,
+    exVatOre: amount,
+    foreign,
+    reverseVatOre: amount !== null && vatRate !== null ? divRound(amount * vatRate, 100) : 0,
+    flags,
+  });
+}
+
+function buildRow(rowNumber, cell, fields) {
   return {
     rowNumber,
-    date,
+    date: fields.date,
     supplier: text(cell('Leverantör')),
-    amountInclOre,
-    vatRate,
-    vatOre,
-    vatGiven,
-    exVatOre: amount !== null && vatOre !== null ? amount - vatOre : null,
+    amountInclOre: fields.amountInclOre,
+    vatRate: fields.vatRate,
+    vatOre: fields.vatOre,
+    vatGiven: fields.vatGiven,
+    exVatOre: fields.exVatOre,
+    foreign: fields.foreign,
+    reverseVatOre: fields.reverseVatOre,
     category: text(cell('Kategori')) || NO_CATEGORY,
     receipt: text(cell('Kvitto')),
     note: text(cell('Anteckning')),
-    flags,
+    flags: fields.flags,
     receiptFile: null,
     receiptMatches: [],
   };

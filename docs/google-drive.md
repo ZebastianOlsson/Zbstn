@@ -86,3 +86,7 @@ Exempel på de första raderna:
 - **Inloggningsfönstret säger att adressen inte är tillåten** (origin mismatch): kontrollera att `https://zebastianolsson.github.io` står exakt så under Authorized JavaScript origins. Ändringen kan ta några minuter att slå igenom.
 - **"Arket eller mappen hittades inte"**: kontrollera länkarna under Inställningar och att de pekar på filer som ditt konto kan öppna.
 - **Fönstret öppnas inte**: tillåt popup-fönster för appens adress i webbläsaren.
+
+## Utländska köp i fliken Kostnader
+
+Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Raden ska då ha Momssats (för programvara 25) och beloppet är det du betalade utan svensk moms. Appen räknar den omvända momsen själv och lägger den i Moms-sidans rutor 30 och 48.

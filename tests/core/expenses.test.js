@@ -338,3 +338,83 @@ test('parseDriveId känner igen ark-, mapp- och fillänkar och nakna id', () => 
   assert.equal(parseDriveId(null), null);
   assert.equal(parseDriveId('x'.repeat(201)), null);
 });
+
+// ---- Utländska köp ----
+
+const FHEADER = [...HEADER, 'Utländskt köp'];
+const foreign = (value, vat = '', amount = 1000, rate = 25) =>
+  parseExpenseSheet([FHEADER, ['2026-03-01', 'Programvara Inc', amount, rate, vat, 'Programvara', 'k.pdf', '', value]]).rows[0];
+
+test('utländskt köp inom EU: ingen svensk moms, omvänd moms på beloppet', () => {
+  const row = foreign('EU');
+  assert.equal(row.foreign, 'eu');
+  assert.equal(row.vatOre, 0);
+  assert.equal(row.exVatOre, 100000);
+  assert.equal(row.amountInclOre, 100000);
+  assert.equal(row.reverseVatOre, 25000);
+  assert.deepEqual(row.flags, []);
+});
+
+test('utländskt köp utanför EU tål blanksteg och skiftläge', () => {
+  const row = foreign(' utanför eu ');
+  assert.equal(row.foreign, 'non_eu');
+  assert.equal(row.reverseVatOre, 25000);
+});
+
+test('okänt värde ger invalid_foreign och raden räknas inte', () => {
+  const row = foreign('USA');
+  assert.ok(row.flags.includes(EXPENSE_FLAG.invalid_foreign));
+  assert.equal(FLAG_TEXT.invalid_foreign.severity, 'error');
+  assert.equal(FLAG_TEXT.invalid_foreign.message, 'Utländskt köp ska vara EU eller Utanför EU.');
+  assert.equal(isCounted(row), false);
+  assert.equal(row.foreign, null);
+  assert.equal(row.reverseVatOre, 0);
+});
+
+test('moms på ett utländskt köp ger varning men räknas som 0', () => {
+  const row = foreign('EU', 50);
+  assert.ok(row.flags.includes(EXPENSE_FLAG.foreign_has_vat));
+  assert.equal(FLAG_TEXT.foreign_has_vat.severity, 'warning');
+  assert.equal(FLAG_TEXT.foreign_has_vat.message, 'Utländskt köp ska inte ha svensk moms på kvittot.');
+  assert.equal(row.vatOre, 0);
+  assert.equal(row.exVatOre, 100000);
+  assert.ok(!row.flags.includes(EXPENSE_FLAG.vat_differs));
+  assert.ok(!row.flags.includes(EXPENSE_FLAG.vat_too_large));
+  assert.ok(isCounted(row));
+});
+
+test('utländskt köp: tom moms, 0 och "0" är utan flaggor; text ger invalid_vat', () => {
+  for (const vat of ['', 0, '0']) assert.deepEqual(foreign('EU', vat).flags, [], String(vat));
+  assert.ok(foreign('EU', 'abc').flags.includes(EXPENSE_FLAG.invalid_vat));
+});
+
+test('utländskt köp: momssats 0 ger 0 omvänd moms, återbetalning ger negativ', () => {
+  assert.equal(foreign('EU', '', 1000, 0).reverseVatOre, 0);
+  const refund = foreign('EU', '', -1000);
+  assert.equal(refund.reverseVatOre, -25000);
+  assert.equal(refund.exVatOre, -100000);
+  assert.equal(foreign('EU', '', '10,01').reverseVatOre, 250);
+});
+
+test('utländskt köp kräver momssats', () => {
+  assert.ok(foreign('EU', '', 1000, 'x').flags.includes(EXPENSE_FLAG.invalid_vat_rate));
+});
+
+test('svensk rad är oförändrad och ark utan kolumnen tolkas som förut', () => {
+  const row = one('2026-03-01', 'Leverantör AB', 125, 25, '', 'Programvara', 'k.pdf', '');
+  assert.equal(row.foreign, null);
+  assert.equal(row.reverseVatOre, 0);
+  assert.equal(row.vatOre, 2500);
+  assert.equal(row.exVatOre, 10000);
+  const withEmpty = parseExpenseSheet([FHEADER, ['2026-03-01', 'Leverantör AB', 125, 25, '', 'P', 'k.pdf', '', '']]).rows[0];
+  assert.equal(withEmpty.foreign, null);
+  assert.equal(withEmpty.vatOre, 2500);
+  assert.ok(!REQUIRED_HEADERS.includes('Utländskt köp'));
+});
+
+test('expenseTotals: utländsk rad ger exOre = belopp och vatOre 0', () => {
+  const totals = expenseTotals([foreign('EU')], {});
+  assert.equal(totals.exOre, 100000);
+  assert.equal(totals.vatOre, 0);
+  assert.equal(totals.inclOre, 100000);
+});
