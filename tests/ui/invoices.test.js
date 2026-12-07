@@ -325,7 +325,7 @@ test('listan visar fakturorna med status, belopp och förfallna markerade', asyn
   assert.equal(await page.getByRole('link', { name: '7', exact: true }).getAttribute('href'), `#/fakturor/${app.db.invoices[0].id}`);
   assert.equal(await page.getByRole('link', { name: 'Ny faktura' }).getAttribute('href'), '#/fakturor/ny');
   const nav = page.getByRole('navigation');
-  assert.deepEqual(await nav.locator('.zb-nav__link').allTextContents(), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar']);
+  assert.deepEqual(await nav.locator('.zb-nav__link').allTextContents(), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Moms', 'Kunder', 'Inställningar']);
   assert.equal(await nav.getByRole('link', { name: 'Fakturor' }).getAttribute('aria-current'), 'page');
   assert.deepEqual(app.errors, []);
 });

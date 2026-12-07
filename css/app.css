@@ -995,3 +995,7 @@ a { color: var(--zb-green); }
   .zb-exp__table td[data-label="Leverantör"],
   .zb-exp__table td[data-label="Kvitto"] { grid-column: 1 / -1; }
 }
+
+/* ---------- Moms (js/views/vat.js; tabellerna delar mönstret med Kostnader) ---------- */
+
+.zb-vat__footer { margin: 0; color: var(--zb-text-muted); }

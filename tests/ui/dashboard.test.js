@@ -407,7 +407,7 @@ test('inloggning landar på Översikt och menyn börjar med Översikt', async (t
   await ready(page);
   assert.equal(await page.evaluate(() => location.hash), '#/');
   const nav = page.getByRole('navigation');
-  assert.deepEqual(await nav.locator('.zb-nav__link').allTextContents(), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar']);
+  assert.deepEqual(await nav.locator('.zb-nav__link').allTextContents(), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Moms', 'Kunder', 'Inställningar']);
   assert.equal(await nav.getByRole('link', { name: 'Översikt' }).getAttribute('href'), '#/');
   assert.equal(await nav.getByRole('link', { name: 'Översikt' }).getAttribute('aria-current'), 'page');
   assert.equal(await nav.locator('.zb-nav__brand').getAttribute('href'), '#/');

@@ -25,6 +25,7 @@ export const routes = {
   '/fakturor/ny': () => import('./views/invoiceNew.js'),
   '/fakturor/:id': () => import('./views/invoiceDetail.js'),
   '/kostnader': () => import('./views/expenses.js'),
+  '/moms': () => import('./views/vat.js'),
   '/kunder': () => import('./views/customers.js'),
   '/installningar': () => import('./views/settings.js'),
 };
@@ -39,6 +40,7 @@ const NAV = [
   { hash: '#/tid/import', label: 'Import', more: true },
   { hash: '#/fakturor', label: 'Fakturor' },
   { hash: '#/kostnader', label: 'Kostnader' },
+  { hash: '#/moms', label: 'Moms', more: true },
   { hash: '#/kunder', label: 'Kunder', more: true },
   { hash: '#/installningar', label: 'Inställningar', more: true },
 ];

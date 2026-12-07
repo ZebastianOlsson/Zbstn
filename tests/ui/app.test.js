@@ -251,7 +251,7 @@ test('dator: Mer är dold och alla åtta val syns i samma ordning som förut', a
   assert.ok(!(await nav.getByRole('button', { name: 'Mer' }).isVisible()));
   const items = await page.evaluate(() => [...document.querySelectorAll('.zb-nav__links > li')]
     .filter((li) => li.offsetParent !== null).map((li) => li.textContent.trim()));
-  assert.deepEqual(items, ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar', 'Logga ut']);
+  assert.deepEqual(items, ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Moms', 'Kunder', 'Inställningar', 'Logga ut']);
   const ys = await page.evaluate(() => [...document.querySelectorAll('.zb-nav__links > li')]
     .filter((li) => li.offsetParent !== null).map((li) => li.getBoundingClientRect().top));
   assert.deepEqual([...ys].sort((a, b) => a - b), ys);
@@ -275,11 +275,11 @@ test('mobilbredd: Mer och listan ryms vid 320 px, och tabbordningen i listan fö
   assert.ok(popup.x >= 0 && popup.x + popup.width <= 320 && popup.y >= 0 && popup.y + popup.height <= 700 - 64);
   assert.equal(await mer.getAttribute('aria-controls'), 'zb-nav-more');
   const order = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     order.push(await page.evaluate(() => document.activeElement.textContent));
     await page.keyboard.press('Tab');
   }
-  assert.deepEqual(order, ['Import', 'Kunder', 'Inställningar', 'Logga ut']);
+  assert.deepEqual(order, ['Import', 'Moms', 'Kunder', 'Inställningar', 'Logga ut']);
   // Fokus ut ur listan stänger den.
   await page.keyboard.press('Tab');
   assert.equal(await mer.getAttribute('aria-expanded'), 'false');
@@ -292,7 +292,7 @@ test('dator: tangentbordsordningen är samma som förut', async (t) => {
   await page.getByRole('navigation').waitFor();
   const dom = await page.evaluate(() => [...document.querySelectorAll('.zb-nav a, .zb-nav button')]
     .filter((el) => el.offsetParent !== null).map((el) => el.textContent.trim()));
-  assert.deepEqual(dom.slice(-8), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar', 'Logga ut']);
+  assert.deepEqual(dom.slice(-9), ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Moms', 'Kunder', 'Inställningar', 'Logga ut']);
 });
 
 test('mobilbredd: Stanna i Logga ut-frågan lämnar fokus på Mer', async (t) => {

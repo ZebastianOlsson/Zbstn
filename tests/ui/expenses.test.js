@@ -293,7 +293,7 @@ test('kostnader: rader som inte räknas i perioden sägs i summeringen och länk
 test('kostnader: menylänken ligger efter Fakturor', async (t) => {
   const { page } = await open(t);
   const names = await page.locator('.zb-nav__link').allTextContents();
-  assert.deepEqual(names, ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Kunder', 'Inställningar']);
+  assert.deepEqual(names, ['Översikt', 'Tid', 'Import', 'Fakturor', 'Kostnader', 'Moms', 'Kunder', 'Inställningar']);
   assert.equal(await page.getByRole('navigation').getByRole('link', { name: 'Kostnader' }).getAttribute('aria-current'), 'page');
 });
 

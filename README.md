@@ -2,7 +2,7 @@
 
 Tidrapportering, fakturering och kostnader för ett enmansbolag – https://zebastianolsson.github.io/Zbstn/
 
-Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Översikt (startsidan, med kort, diagram och vad som återstår att fakturera, och kostnader och resultat i år när Drive är anslutet), Tid, Import, Fakturor, Kostnader (kostnaderna och kvittona från Drive, per månad eller år och kategori, med det som behöver rättas), Kunder och Inställningar.
+Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Översikt (startsidan, med kort, diagram och vad som återstår att fakturera, och kostnader och resultat i år när Drive är anslutet), Tid, Import, Fakturor, Kostnader (kostnaderna och kvittona från Drive, per månad eller år och kategori, med det som behöver rättas), Moms (rutorna till momsdeklarationen för ett år, räknade från fakturorna och, när Drive är anslutet, kostnaderna, med länkar till raderna), Kunder och Inställningar.
 
 - Webbapp av vanliga ES-moduler, utan ramverk och utan byggsteg. Publiceras med GitHub Pages från `main`.
 - Inloggning och data: Supabase. Riktiga kunder, priser, timmar och fakturor finns bara där, aldrig i repot.
