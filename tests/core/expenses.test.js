@@ -418,3 +418,31 @@ test('expenseTotals: utländsk rad ger exOre = belopp och vatOre 0', () => {
   assert.equal(totals.vatOre, 0);
   assert.equal(totals.inclOre, 100000);
 });
+
+test('värdena constructor och __proto__ är okända utländska köp', () => {
+  for (const value of ['constructor', '__proto__', 'toString']) {
+    const row = foreign(value);
+    assert.ok(row.flags.includes(EXPENSE_FLAG.invalid_foreign), value);
+    assert.equal(row.foreign, null, value);
+    assert.equal(isCounted(row), false, value);
+  }
+});
+
+test('utländskt köp med momssats 12 eller 6 är ett fel; 25 och 0 går bra', () => {
+  for (const rate of [12, 6]) {
+    const row = foreign('EU', '', 1000, rate);
+    assert.ok(row.flags.includes(EXPENSE_FLAG.foreign_rate), String(rate));
+    assert.equal(isCounted(row), false);
+  }
+  for (const rate of [25, 0]) assert.ok(!foreign('EU', '', 1000, rate).flags.includes(EXPENSE_FLAG.foreign_rate));
+  assert.equal(FLAG_TEXT.foreign_rate.severity, 'error');
+  assert.equal(FLAG_TEXT.foreign_rate.label, 'Fel momssats');
+  assert.equal(FLAG_TEXT.foreign_rate.message,
+    'Utländska köp räknas med 25 % moms. Ändra momssatsen eller stäm av med redovisningskonsulten.');
+});
+
+test('rubriken Utländskt köp i NFD hittas', () => {
+  const nfd = 'Utländskt köp'.normalize('NFD');
+  const row = parseExpenseSheet([[...HEADER, nfd], ['2026-03-01', 'X', 1000, 25, '', 'K', 'k.pdf', '', 'EU']]).rows[0];
+  assert.equal(row.foreign, 'eu');
+});

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { parseExpenseSheet } from '../../js/core/expenses.js';
 import { vatReport } from '../../js/core/vat.js';
 
-const inv = (date, ex, status = 'sent') => ({
-  invoice_date: date, status, amount_ex_vat_ore: ex, vat_ore: ex / 4,
+const inv = (date, ex, status = 'issued', credits = null) => ({
+  invoice_date: date, status, credits_invoice_id: credits, amount_ex_vat_ore: ex, vat_ore: ex / 4,
 });
 const HEADER = ['Datum', 'Leverantör', 'Belopp inkl. moms', 'Momssats', 'Moms', 'Kategori', 'Kvitto', 'Anteckning', 'Utländskt köp'];
 const sheet = (...lines) => parseExpenseSheet([HEADER, ...lines]).rows;
@@ -13,7 +13,7 @@ const line = (date, amount, rate, vat, foreign) => [date, 'Leverantör AB', amou
 const invoices = [
   inv('2026-01-15', 100000),
   inv('2026-03-10', 200000),
-  inv('2026-03-20', -40000, 'credit_note'),
+  inv('2026-03-20', -40000, 'issued', 1),
   inv('2025-12-31', 900000),
   inv('2026-05-01', 500000, 'draft'),
 ];

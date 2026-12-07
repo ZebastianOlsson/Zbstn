@@ -19,6 +19,7 @@ export const EXPENSE_FLAG = {
   future_date: 'future_date',
   invalid_foreign: 'invalid_foreign',
   foreign_has_vat: 'foreign_has_vat',
+  foreign_rate: 'foreign_rate',
 };
 
 export const FLAG_TEXT = {
@@ -44,6 +45,10 @@ export const FLAG_TEXT = {
   foreign_has_vat: {
     severity: 'warning', label: 'Svensk moms på utländskt köp',
     message: 'Utländskt köp ska inte ha svensk moms på kvittot.',
+  },
+  foreign_rate: {
+    severity: 'error', label: 'Fel momssats',
+    message: 'Utländska köp räknas med 25 % moms. Ändra momssatsen eller stäm av med redovisningskonsulten.',
   },
 };
 
@@ -99,7 +104,7 @@ export function suggestedVatOre(amountInclOre, vatRate) {
   return divRound(amountInclOre * vatRate, 100 + vatRate);
 }
 
-const FOREIGN = { 'eu': 'eu', 'utanför eu': 'non_eu' };
+const FOREIGN = new Map([['eu', 'eu'], ['utanför eu', 'non_eu']]);
 
 function parseDate(cell) {
   if (typeof cell === 'number') {
@@ -111,21 +116,23 @@ function parseDate(cell) {
 
 // ---- Arket ----
 
+const headerKey = (name) => name.trim().normalize('NFC').toLowerCase();
+
 export function parseExpenseSheet(values) {
   const header = Array.isArray(values?.[0]) ? values[0] : [];
   const column = new Map();
   header.forEach((cell, index) => {
-    const key = text(cell).toLowerCase();
+    const key = headerKey(text(cell));
     if (key && !column.has(key)) column.set(key, index);
   });
-  const missingHeaders = REQUIRED_HEADERS.filter((name) => !column.has(name.toLowerCase()));
+  const missingHeaders = REQUIRED_HEADERS.filter((name) => !column.has(headerKey(name)));
   if (missingHeaders.length > 0) return { rows: [], missingHeaders };
 
   const rows = [];
   for (let i = 1; i < values.length; i += 1) {
     const line = Array.isArray(values[i]) ? values[i] : [];
     const cell = (name) => {
-      const index = column.get(name.toLowerCase());
+      const index = column.get(headerKey(name));
       return index === undefined ? undefined : line[index];
     };
     if (isEmpty(cell('Datum')) && isEmpty(cell('Leverantör')) && isEmpty(cell('Belopp inkl. moms'))) continue;
@@ -147,7 +154,7 @@ function parseRow(rowNumber, cell) {
   if (vatRate === null) flags.push(EXPENSE_FLAG.invalid_vat_rate);
 
   const foreignText = text(cell('Utländskt köp')).toLowerCase();
-  const foreign = FOREIGN[foreignText] ?? null;
+  const foreign = FOREIGN.get(foreignText) ?? null;
   if (foreignText !== '' && foreign === null) flags.push(EXPENSE_FLAG.invalid_foreign);
 
   const vatGiven = !isEmpty(cell('Moms'));
@@ -174,6 +181,7 @@ function parseRow(rowNumber, cell) {
 
 // Utländskt köp: beloppet är utan svensk moms, och den omvända momsen räknas på det.
 function foreignRow(rowNumber, cell, { flags, date, amountInclOre, amount, vatRate, vatGiven, foreign }) {
+  if (vatRate === 12 || vatRate === 6) flags.push(EXPENSE_FLAG.foreign_rate);
   if (vatGiven) {
     const given = kronorToOre(cell('Moms'));
     if (given === null) flags.push(EXPENSE_FLAG.invalid_vat);

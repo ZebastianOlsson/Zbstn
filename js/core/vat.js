@@ -34,7 +34,7 @@ export function vatReport(invoices, rows, year) {
   if (rows === null) {
     return { box05, box10, box21: null, box22: null, box30: null, box48: null, box49: null, skipped: null, months };
   }
-  const box30 = sum(costs, (row) => row.reverseVatOre);
+  const box30 = sum([...eu, ...nonEu], (row) => row.reverseVatOre);
   const box48 = sum(costs, (row) => row.vatOre) + box30;
   return {
     box05,

@@ -80,13 +80,13 @@ Exempel på de första raderna:
 | 2026-11-02 | Exempelkunden AB | 6 | - genomgång av kravlista | |
 | 2026-11-03 | Kund B | 7,5 | - uppföljning | |
 
+## Utländska köp i fliken Kostnader
+
+Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25 eller 0, och appen räknar den omvända momsen själv.
+
 ## Om något inte fungerar
 
 - **"Google nekade åtkomst"**: anslut igen och godkänn båda behörigheterna. Kontrollera att ditt konto finns bland testanvändarna.
 - **Inloggningsfönstret säger att adressen inte är tillåten** (origin mismatch): kontrollera att `https://zebastianolsson.github.io` står exakt så under Authorized JavaScript origins. Ändringen kan ta några minuter att slå igenom.
 - **"Arket eller mappen hittades inte"**: kontrollera länkarna under Inställningar och att de pekar på filer som ditt konto kan öppna.
 - **Fönstret öppnas inte**: tillåt popup-fönster för appens adress i webbläsaren.
-
-## Utländska köp i fliken Kostnader
-
-Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Raden ska då ha Momssats (för programvara 25) och beloppet är det du betalade utan svensk moms. Appen räknar den omvända momsen själv och lägger den i Moms-sidans rutor 30 och 48.
