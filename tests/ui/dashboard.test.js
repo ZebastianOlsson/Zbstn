@@ -1318,3 +1318,25 @@ test('Uppdrag: utan anslutet Drive finns ingen ruta', async (t) => {
   assert.equal(await off.page.locator('.zb-dash__assignments:not([hidden])').count(), 0);
   assert.equal(await off.page.getByText('Uppdrag', { exact: true }).count(), 0);
 });
+
+test('Uppdrag: visar Läser uppdrag från Drive… medan fliken läses', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const base = moneySheets({ uppdrag: ASSIGNMENT_ROWS });
+  const app = await open(t, {
+    drive: 'connected',
+    sheets: async (req) => {
+      if (decodeURIComponent(req.url).includes("'Uppdrag'")) await gate;
+      return base(req);
+    },
+  });
+  const { page } = app;
+  const status = page.locator('.zb-dash__assignments:not([hidden])').getByRole('status').filter({ hasText: 'Läser uppdrag från Drive…' });
+  await status.waitFor();
+  assert.equal(await page.locator('.zb-dash__assignments').getAttribute('data-assignments'), 'loading');
+  assert.ok(text(await page.locator('.zb-dash__assignments').innerText()).startsWith('Uppdrag'));
+  release();
+  await assignmentsDone(page);
+  assert.equal(await page.getByText('Läser uppdrag från Drive…').count(), 0);
+  assert.deepEqual(app.errors, []);
+});

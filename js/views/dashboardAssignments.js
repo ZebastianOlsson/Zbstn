@@ -55,6 +55,10 @@ export async function assignmentsSection(holder, ctx) {
   const mine = (generation.get(holder) ?? 0) + 1;
   generation.set(holder, mine);
   holder.dataset.assignments = 'loading';
+  // Läsmeddelandet visas bara när Drive går att läsa, så att den som inte använder Drive inte ser en ruta blinka till.
+  holder.hidden = !(google.isConfigured() && google.isConnected());
+  holder.replaceChildren(h('h2', { class: 'zb-h3', id: TITLE_ID }, 'Uppdrag'),
+    h('p', { class: 'zb-body zb-dash__loading', role: 'status' }, 'Läser uppdrag från Drive…'));
   let result;
   try {
     result = await loadAssignments(api, google);
