@@ -88,7 +88,7 @@ Inbetalningar till skattekontot som gäller moms eller bolagsskatt.
 |---|---|---|
 | Datum | ja | sista dag |
 | Vad | ja | vad som ska göras, t.ex. "Betala preliminärskatt" |
-| Klar | nej | ifylld (t.ex. x, ja eller en ikryssad kryssruta, alltså TRUE) betyder klar. Tom eller FALSE betyder inte klar. |
+| Klar | nej | ifylld (t.ex. x, ja eller en ikryssad kryssruta, alltså TRUE) betyder klar. Tom, FALSE eller nej betyder inte klar. |
 | Länk | nej | adress som börjar med `https://`. Andra värden används inte. |
 | Anteckning | nej | visas i liten text under raden |
 
