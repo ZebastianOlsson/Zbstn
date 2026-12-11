@@ -79,6 +79,39 @@ Exempel på de första raderna:
 | 2026-11-02 | Exempelkunden AB | 6 | - genomgång av kravlista | |
 | 2026-11-03 | Kund B | 7,5 | - uppföljning | |
 
+## Fliken Saldo
+
+Översikt visar **Pengar i bolaget**: saldot på företagskontot minus moms och bolagsskatt som ännu inte är betalda. Saldot skriver du in själv i fliken **Saldo** i samma kalkylarket som kostnaderna. Appen skriver aldrig i arket.
+
+- Rubrikerna **Datum** och **Saldo** står på första raden.
+- Datum kan vara ett datum i arket eller text som 2026-11-30. Saldot kan vara ett tal eller text som `300 000,00 kr`, och får vara negativt.
+- Appen använder den senaste raden som inte ligger efter idag. Är den äldre än en månad visar Översikt en påminnelse om att skriva in ett nytt saldo.
+- Saknas fliken, rubrikerna eller en giltig rad visar Översikt vad som ska göras och ingen siffra för "Fritt att använda".
+
+Exempel:
+
+| Datum | Saldo |
+| --- | --- |
+| 2026-10-31 | 250 000,00 kr |
+| 2026-11-30 | 300 000,00 kr |
+
+## Fliken Skatt
+
+Fliken **Skatt** har skatter du redan har betalat, så att de dras av från det som återstår att betala.
+
+- Rubrikerna **Datum**, **Belopp**, **Avser** och **År** står på första raden.
+- **Avser** är `Moms`, `Preliminärskatt` eller `Bolagsskatt`. Stora och små bokstäver spelar ingen roll. **År** är det beskattningsår betalningen gäller, fyra siffror.
+- Belopp och datum skrivs som i fliken Kostnader. Beloppet får inte vara 0.
+- Rader som inte går att läsa listas under Pengar i bolaget, med radnummer, och räknas inte.
+- Bolagsskatten är en uppskattning: 20,6 % av resultatet hittills i år och förra året, minus betald preliminärskatt och bolagsskatt. Lön, arbetsgivaravgifter och annat som inte finns i appen räknas inte. Stäm av med din redovisningskonsult.
+
+Exempel:
+
+| Datum | Belopp | Avser | År |
+| --- | --- | --- | --- |
+| 2026-02-12 | 1 000,00 kr | Moms | 2025 |
+| 2026-06-12 | 100,00 kr | Preliminärskatt | 2026 |
+
 ## Utländska köp i fliken Kostnader
 
 Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25, och appen räknar den omvända momsen själv. Kolumnen är bara för **tjänster**, till exempel licenser och prenumerationer. Varor som köps från utlandet hanteras inte, så stäm av dem med din redovisningskonsult.

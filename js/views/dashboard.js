@@ -11,6 +11,7 @@ import { loadExpenses } from '../expenseData.js';
 import { loadDiary } from '../diaryData.js';
 import { barChart } from './charts.js';
 import { driveState } from './driveState.js';
+import { moneySection } from './dashboardCompany.js';
 
 const NO_TIME = 'Ingen tid registrerad än.';
 const BILLED = { key: 'billed', label: 'Fakturerad', cssVar: '--zb-chart-billed' };
@@ -92,7 +93,10 @@ export async function render(el, { api, google, today }) {
    * ruta som säger vad som saknas (driveState).
    */
   async function readCosts(holders, invoices) {
-    const { costs, chart } = holders;
+    const { costs, chart, money } = holders;
+    money.hidden = true;
+    money.replaceChildren();
+    delete money.dataset.money;
     root.dataset.costs = 'loading';
     costs.replaceChildren(h('p', { class: 'zb-body zb-dash__loading', role: 'status' }, READING));
     chart.replaceChildren(h('p', { class: 'zb-body zb-dash__loading' }, READING));
@@ -107,6 +111,7 @@ export async function render(el, { api, google, today }) {
     if (result.status === 'ok') {
       try {
         drawCosts(holders, invoices, result.rows, today);
+        moneySection(money, { invoices, expenseRows: result.rows, today, api, google }); // ritar själv, väntas inte på
       } catch (err) {
         console.error('Kostnaderna gick inte att visa', err);
         result = { status: 'failed' };
@@ -216,12 +221,14 @@ function draw(root, { entries, invoices }, today) {
   const holders = {
     costs: h('div', { class: 'zb-dash__costs', role: 'region', 'aria-label': 'Kostnader och resultat' }),
     chart: h('div', { class: 'zb-dash__resultchart' }),
+    money: h('section', { class: 'zb-dash__section zb-dash__money', 'aria-labelledby': 'zb-dash-pengar-i-bolaget', hidden: true }),
   };
 
   root.replaceChildren(
     h('h1', { class: 'zb-h2' }, 'Översikt'),
     cards,
     holders.costs,
+    holders.money,
     billingSection,
     section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
     section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),

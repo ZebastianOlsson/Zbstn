@@ -7,7 +7,7 @@ export const DASH_TIME_SELECT = 'select=id,date,minutes,project_id,'
 
 /** Kolumnerna i invoice_list som Översikt använder (displayStatus, countsAsPaidIn, countsAsRevenue och summorna). */
 const INVOICE_SELECT = 'select=id,customer_id,customer_name,status,is_credit_note,is_credited,original_paid,'
-  + 'invoice_date,due_date,paid_date,refunded_date,total_ore,amount_ex_vat_ore';
+  + 'invoice_date,due_date,paid_date,refunded_date,total_ore,amount_ex_vat_ore,vat_ore';
 
 /**
  * En rad från PostgREST som DashEntry. Priset är projektets, annars kundens.

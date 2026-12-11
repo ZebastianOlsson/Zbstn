@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.js';
 import { FAKE_GOOGLE_TOKEN } from './google.js';
+import { formatKronor } from '../../js/core/format.js';
+import { parseExpenseSheet, checkExpenses } from '../../js/core/expenses.js';
+import { companyMoney, parseBalanceSheet, parseTaxSheet } from '../../js/core/companyMoney.js';
 
 // Torsdag i vecka 49. Förra veckan är 2026-11-23–29.
 const NOW = '2026-12-03T10:00:00Z';
@@ -28,7 +31,7 @@ const ENTRIES = [
   entry(7, '2026-11-30', 60, 10), // ofakturerad, måndag i vecka 49 men i november
 ];
 const invoice = (id, customer_id, status, total_ore, fields = {}) => ({
-  id, customer_id, customer_name: CUSTOMERS.find((c) => c.id === customer_id).name, status, total_ore, amount_ex_vat_ore: (total_ore / 5) * 4,
+  id, customer_id, customer_name: CUSTOMERS.find((c) => c.id === customer_id).name, status, total_ore, amount_ex_vat_ore: (total_ore / 5) * 4, vat_ore: total_ore / 5,
   number: status === 'draft' ? null : id,
   period_from: '2026-10-01', period_to: '2026-10-31', invoice_date: null, due_date: null, paid_date: null, refunded_date: null, is_credit_note: false, is_credited: false, original_paid: false, ...fields,
 });
@@ -824,5 +827,180 @@ test('översikt: 401 och sedan Anslut Drive igen ger raden en gång', async (t) 
   await diaryDone(page, 'shown');
   assert.equal(await page.locator('.zb-dash__diary').count(), 1);
   assert.equal(await page.getByText('2 nya dagar i dagboken – Importera').count(), 1);
+  assert.deepEqual(app.errors, []);
+});
+
+// ---- Pengar i bolaget (Drive: flikarna Saldo och Skatt) ----
+
+/** formatKronor med vanliga mellanslag, som texten jämförs efter text(). */
+const kr = (ore) => text(formatKronor(ore));
+const BALANCE_HEADER = ['Datum', 'Saldo'];
+const TAX_HEADER = ['Datum', 'Belopp', 'Avser', 'År'];
+const BALANCE_OK = [BALANCE_HEADER, [serial('2026-12-01'), 300000]];
+const TAX_OK = [TAX_HEADER, [serial('2026-06-12'), 100, 'Preliminärskatt', 2026], ['2026-02-12', '1 000,00 kr', '  MOMS ', 2025]];
+const MISSING_TAB = { status: 400, json: { error: { message: 'Unable to parse range: Skatt!A1:Z' } } };
+/** Svarar per flik: Saldo, Skatt och Dagbok för sig, och kostnaderna på alla andra. En flik som är null saknas i arket. */
+const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK } = {}) => (req) => {
+  const url = decodeURIComponent(req.url);
+  const tab = ['Saldo', 'Skatt', 'Dagbok'].find((name) => url.includes(`'${name}'`));
+  if (tab === undefined) return { json: { values: COSTS } };
+  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER] }[tab];
+  return values === null ? MISSING_TAB : { json: { values } };
+};
+const moneyDone = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__money[data-money="${state}"]`).waitFor();
+const moneyText = async (page) => text(await page.locator('.zb-dash__money').innerText());
+/** Förväntat resultat ur kärnan, med samma fakturor och kostnader som sidan visar. */
+function expectedMoney(saldo = BALANCE_OK, skatt = TAX_OK) {
+  const parsed = parseExpenseSheet(COSTS);
+  const { rows: expenseRows } = checkExpenses(parsed.rows, [], '2026-12-03');
+  return companyMoney({
+    invoices: INVOICES, expenseRows, today: '2026-12-03',
+    balances: parseBalanceSheet(saldo, '2026-12-03').rows, taxPayments: parseTaxSheet(skatt).rows,
+  });
+}
+const driveCalls = (app) => app.google.requests.filter((r) => r.host === 'www.googleapis.com' && r.path.startsWith('/drive/v3/files'));
+
+test('Pengar i bolaget: total och delar med belopp ur kärnan, momslänk och fast not', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets() });
+  const { page } = app;
+  await moneyDone(page);
+  const m = expectedMoney();
+  assert.ok(m.vat.length > 0 && m.tax.length > 0 && m.freeOre !== null);
+  const parts = [`Fritt att använda ${kr(m.freeOre)}`, `Saldo på företagskontot 2026-12-01 ${kr(m.balance.ore)}`];
+  for (const v of m.vat) parts.push(`Moms ${v.year} att betala ${kr(-v.remainingOre)}`);
+  for (const x of m.tax) {
+    parts.push(`Bolagsskatt ${x.year}, uppskattad ${kr(-x.remainingOre)}`);
+    parts.push(`20,6 % av resultatet ${kr(x.resultOre)}${x.paidOre === 0 ? '' : `, minus betald preliminärskatt ${kr(x.paidOre)}`}`);
+  }
+  const shown = await moneyText(page);
+  let at = 0;
+  for (const part of ['Pengar i bolaget', ...parts]) {
+    const found = shown.indexOf(part, at);
+    assert.ok(found >= 0, `${part} saknas i: ${shown}`);
+    at = found + part.length;
+  }
+  assert.ok(shown.endsWith('Uppskattning. Lön, arbetsgivaravgifter och annat som inte finns i appen räknas inte. Stäm av med Eva.'));
+  assert.equal(await page.getByRole('heading', { name: 'Pengar i bolaget' }).count(), 1);
+  assert.equal(await page.getByRole('region', { name: 'Pengar i bolaget' }).count(), 1);
+  const link = page.locator('.zb-dash__money').getByRole('link', { name: `Moms ${m.vat[0].year} att betala` });
+  assert.equal(await link.getAttribute('href'), `#/moms?ar=${m.vat[0].year}`);
+  assert.equal(await page.locator('.zb-dash__value--negative').count(), 0);
+  assert.equal(await page.locator('.zb-dash__costs + .zb-dash__money').count(), 1); // direkt efter kostnadsrutan
+  assert.deepEqual(app.errors, []);
+});
+
+test('Pengar i bolaget: minus betald preliminärskatt utelämnas när inget är betalt', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ skatt: [TAX_HEADER] }) });
+  await moneyDone(app.page);
+  const m = expectedMoney(BALANCE_OK, [TAX_HEADER]);
+  assert.equal(m.tax[0].paidOre, 0);
+  const shown = await moneyText(app.page);
+  assert.ok(shown.includes(`20,6 % av resultatet ${kr(m.tax[0].resultOre)}`));
+  assert.ok(!shown.includes('minus betald'));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Pengar i bolaget: ett saldo som är 40 dagar gammalt visar påminnelsen', async (t) => {
+  const old = [BALANCE_HEADER, [serial('2026-10-24'), 300000]];
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ saldo: old }) });
+  await moneyDone(app.page);
+  const shown = await moneyText(app.page);
+  assert.ok(shown.includes('Saldot är från 2026-10-24. Skriv in ett nytt i fliken Saldo.'));
+  assert.ok(shown.includes('Saldo på företagskontot 2026-10-24'));
+  assert.ok(shown.includes(`Fritt att använda ${kr(expectedMoney(old).freeOre)}`));
+  const fresh = await open(t, { drive: 'connected', sheets: moneySheets() });
+  await moneyDone(fresh.page);
+  assert.ok(!(await moneyText(fresh.page)).includes('Saldot är från'));
+  assert.deepEqual([app.errors, fresh.errors], [[], []]);
+});
+
+test('Pengar i bolaget: utan giltigt saldo visas en uppmaning, ingen total, men moms och skatt', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ saldo: [BALANCE_HEADER] }) });
+  await moneyDone(app.page);
+  const shown = await moneyText(app.page);
+  assert.ok(shown.includes('Skriv in saldot på företagskontot i fliken Saldo (rubrikerna Datum och Saldo).'));
+  assert.ok(!shown.includes('Fritt att använda'));
+  const m = expectedMoney([BALANCE_HEADER]);
+  assert.ok(shown.includes(`Moms ${m.vat[0].year} att betala ${kr(-m.vat[0].remainingOre)}`));
+  assert.ok(shown.includes(`Bolagsskatt ${m.tax[0].year}, uppskattad`));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Pengar i bolaget: ett negativt fritt belopp får varningsfärgen', async (t) => {
+  const low = [BALANCE_HEADER, [serial('2026-12-01'), 100]];
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ saldo: low }) });
+  await moneyDone(app.page);
+  const m = expectedMoney(low);
+  assert.ok(m.freeOre < 0);
+  const total = app.page.locator('.zb-dash__value--negative');
+  assert.equal(text(await total.innerText()), kr(m.freeOre));
+  const colors = await app.page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.className = 'zb-invoices__status--overdue';
+    document.body.append(probe);
+    const overdue = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(document.querySelector('.zb-dash__value--negative')).color, overdue];
+  });
+  assert.equal(colors[0], colors[1]);
+  assert.deepEqual(app.errors, []);
+});
+
+test('Pengar i bolaget: saknad flik Skatt visar sin text utan total, och resten av Översikt fungerar', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ skatt: null }) });
+  await moneyDone(app.page, 'missing_tab');
+  const shown = await moneyText(app.page);
+  assert.ok(shown.includes('Skapa fliken Skatt i kalkylarket med rubrikerna Datum, Belopp, Avser och År.'));
+  assert.ok(!shown.includes('Fritt att använda'));
+  assert.ok(!shown.includes('Fliken Kostnader finns inte'));
+  assert.equal(await cardText(app.page, 'Kostnader i år'), 'KOSTNADER I ÅR 1 600,00 kr exkl. moms 1 rad behöver rättas');
+  const noBalance = await open(t, { drive: 'connected', sheets: moneySheets({ saldo: null }) });
+  await moneyDone(noBalance.page, 'missing_tab');
+  assert.ok((await moneyText(noBalance.page)).includes('Skapa fliken Saldo i kalkylarket med rubrikerna Datum och Saldo.'));
+  assert.deepEqual([app.errors, noBalance.errors], [[], []]);
+});
+
+test('Pengar i bolaget: saknade rubriker och andra fel visas som i Drive-rutan', async (t) => {
+  const headers = await open(t, { drive: 'connected', sheets: moneySheets({ skatt: [['Datum', 'Belopp']] }) });
+  await moneyDone(headers.page, 'missing_headers');
+  assert.ok((await moneyText(headers.page)).includes('Fliken Skatt saknar rubrikerna: Avser, År. Rubrikerna ska stå på första raden.'));
+  const failing = await open(t, {
+    drive: 'connected',
+    sheets: (req) => (decodeURIComponent(req.url).includes("'Saldo'") ? { status: 500, json: {} } : { json: { values: COSTS } }),
+  });
+  await moneyDone(failing.page, 'error');
+  assert.equal(await failing.page.locator('.zb-dash__money').getByRole('button', { name: 'Försök igen' }).count(), 1);
+  assert.deepEqual([headers.errors, failing.errors], [[], []]);
+});
+
+test('Pengar i bolaget: en rad med fel listas med rad och flik, och övriga rader räknas', async (t) => {
+  const skatt = [TAX_HEADER, [serial('2026-06-12'), 100, 'Preliminärskatt', 2026], [serial('2026-06-13'), 500, 'Dricks', 2026]];
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ skatt }) });
+  await moneyDone(app.page);
+  const items = await app.page.locator('.zb-dash__moneyproblems li').allInnerTexts();
+  assert.deepEqual(items.map(text), ['Rad 3 i fliken Skatt: Avser ska vara Moms, Preliminärskatt eller Bolagsskatt.']);
+  assert.ok((await moneyText(app.page)).includes(`Fritt att använda ${kr(expectedMoney(BALANCE_OK, skatt).freeOre)}`));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Pengar i bolaget: utan Drive finns inget avsnitt, och kostnadsrutan säger Anslut Drive', async (t) => {
+  const disconnected = await open(t, { drive: 'disconnected', sheets: moneySheets() });
+  const unset = await open(t, { sheets: moneySheets() });
+  await costsReady(disconnected.page, 'not_connected');
+  await costsReady(unset.page, 'not_configured');
+  for (const app of [disconnected, unset]) {
+    assert.equal(await app.page.getByText('Pengar i bolaget').count(), 0);
+    assert.equal(await app.page.locator('.zb-dash__money[hidden]').count(), 1);
+    assert.equal(await app.page.locator('.zb-dash__money:not([hidden])').count(), 0);
+    assert.deepEqual(app.google.requests.filter((r) => r.host === 'sheets.googleapis.com'), []);
+    assert.deepEqual(app.errors, []);
+  }
+  await disconnected.page.getByRole('button', { name: 'Anslut Drive' }).first().waitFor();
+});
+
+test('Pengar i bolaget: kvittomappen listas en gång', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets() });
+  await moneyDone(app.page);
+  assert.equal(driveCalls(app).length, 1);
   assert.deepEqual(app.errors, []);
 });
