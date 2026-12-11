@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadMoneyTabs, loadCalendar, BALANCE_TAB, TAX_TAB, CALENDAR_TAB } from '../../js/companyData.js';
+import { loadMoneyTabs, loadCalendar, loadGoals, BALANCE_TAB, TAX_TAB, CALENDAR_TAB, GOALS_TAB } from '../../js/companyData.js';
 import { GoogleError } from '../../js/google.js';
 
 const SHEET_ID = 'AbC_123-xyzAbC_123-xyz';
@@ -34,9 +34,14 @@ test('flikarnas namn', () => {
   assert.deepEqual([BALANCE_TAB, TAX_TAB, CALENDAR_TAB], ['Saldo', 'Skatt', 'Bolagskalender']);
 });
 
+test('GOALS_TAB', () => {
+  assert.equal(GOALS_TAB, 'Mål');
+});
+
 for (const [name, load] of [
   ['loadMoneyTabs', (api, g) => loadMoneyTabs(api, g, TODAY)],
   ['loadCalendar', (api, g) => loadCalendar(api, g)],
+  ['loadGoals', (api, g) => loadGoals(api, g)],
 ]) {
   test(`${name}: not_configured utan ark`, async () => {
     assert.deepEqual(await load(fakeApi(null), fakeGoogle()), { status: 'not_configured', missing: ['sheet'] });
@@ -49,12 +54,12 @@ for (const [name, load] of [
   });
   test(`${name}: GoogleError('expired') blir error`, async () => {
     const err = new GoogleError('expired');
-    const g = fakeGoogle({ tabs: { Saldo: err, Skatt: err, Bolagskalender: err } });
+    const g = fakeGoogle({ tabs: { Saldo: err, Skatt: err, Bolagskalender: err, Mål: err } });
     assert.deepEqual(await load(fakeApi(), g), { status: 'error', error: err });
   });
   test(`${name}: TypeError kastas vidare`, async () => {
     const err = new TypeError('fel');
-    const g = fakeGoogle({ tabs: { Saldo: err, Skatt: err, Bolagskalender: err } });
+    const g = fakeGoogle({ tabs: { Saldo: err, Skatt: err, Bolagskalender: err, Mål: err } });
     await assert.rejects(load(fakeApi(), g), TypeError);
   });
 }
@@ -103,4 +108,21 @@ test('loadCalendar: saknad flik och saknade rubriker', async () => {
   assert.deepEqual(await loadCalendar(fakeApi(), missing), { status: 'missing_tab', tab: 'Bolagskalender' });
   const headers = fakeGoogle({ tabs: { Bolagskalender: [['Datum']] } });
   assert.deepEqual(await loadCalendar(fakeApi(), headers), { status: 'missing_headers', tab: 'Bolagskalender', missingHeaders: ['Vad'] });
+});
+
+test('loadGoals: ok', async () => {
+  const g = fakeGoogle({ tabs: { Mål: [['År', 'Intäktsmål'], [2026, 1000]] } });
+  const result = await loadGoals(fakeApi(), g);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].year, 2026);
+  assert.equal(result.rows[0].revenueOre, 100000);
+  assert.deepEqual(g.calls, [[SHEET_ID, 'Mål']]);
+});
+
+test('loadGoals: saknad flik och saknade rubriker', async () => {
+  const missing = fakeGoogle({ tabs: { Mål: new GoogleError('missing_tab') } });
+  assert.deepEqual(await loadGoals(fakeApi(), missing), { status: 'missing_tab', tab: 'Mål' });
+  const headers = fakeGoogle({ tabs: { Mål: [['Intäktsmål']] } });
+  assert.deepEqual(await loadGoals(fakeApi(), headers), { status: 'missing_headers', tab: 'Mål', missingHeaders: ['År'] });
 });
