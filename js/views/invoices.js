@@ -151,7 +151,8 @@ function periodCell(from, to) {
 }
 
 function table(rows, today, { exVat = false } = {}) {
-  const head = ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', ...(exVat ? ['Belopp exkl. moms'] : []), 'Belopp inkl. moms', 'Status'];
+  // Intäktsvyn summerar beloppen exkl. moms och visar dem i stället för inkl. moms, så att tabellen ryms.
+  const head = ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', exVat ? 'Belopp exkl. moms' : 'Belopp inkl. moms', 'Status'];
   const numeric = new Set(['Belopp exkl. moms', 'Belopp inkl. moms']);
   return h('div', { class: 'zb-invoices__tablewrap' },
     h('table', { class: 'zb-invoices__table' },
@@ -165,8 +166,7 @@ function table(rows, today, { exVat = false } = {}) {
           periodCell(r.period_from, r.period_to),
           h('td', {}, r.invoice_date ?? ''),
           h('td', {}, r.due_date ?? ''),
-          exVat ? h('td', { class: 'zb-num' }, formatKronor(r.amount_ex_vat_ore)) : null,
-          h('td', { class: 'zb-num' }, formatKronor(r.total_ore)),
+          h('td', { class: 'zb-num' }, formatKronor(exVat ? r.amount_ex_vat_ore : r.total_ore)),
           h('td', {}, h('span', { class: `zb-invoices__status zb-invoices__status--${shown}` }, STATUS_LABEL[shown])));
       }))));
 }

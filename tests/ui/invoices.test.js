@@ -423,16 +423,18 @@ test('listan får plats i 1280 px med lång kund och hela statusen synlig', asyn
   assert.deepEqual(app.errors, []);
 });
 
-test('listan får plats med marginal: fritt valt datumintervall och stort belopp', async (t) => {
-  const app = await open(t, {
-    hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]',
-    entries: [entry(40, '2026-09-20', 6000, '- Uppdrag')],
-    invoices: [{ entryIds: [40], period_from: '2026-09-13', period_to: '2026-10-06',
-      issued: { invoice_date: '2026-12-10', due_date: '2027-01-09' } }],
-  });
-  const { page } = app;
-  // Testerna går inte ut på nätet, så Work Sans från Google Fonts saknas och ersätts av ett smalare typsnitt.
-  // Samma typsnitt finns i fonts/ (för PDF:en); med det mäts tabellen som hos ägaren.
+const WIDE_INVOICE = {
+  hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]',
+  entries: [entry(40, '2026-09-20', 6000, '- Uppdrag')],
+  invoices: [{ entryIds: [40], period_from: '2026-09-13', period_to: '2026-10-06',
+    issued: { invoice_date: '2026-12-10', due_date: '2027-01-09' } }],
+};
+
+/**
+ * Testerna går inte ut på nätet, så Work Sans från Google Fonts saknas och ersätts av ett smalare typsnitt.
+ * Samma typsnitt finns i fonts/ (för PDF:en); med det mäts tabellen som hos ägaren.
+ */
+async function useWorkSans(page) {
   await page.addStyleTag({ content: `
     @font-face { font-family: 'Work Sans'; font-weight: 400; src: url('fonts/WorkSans-Regular.ttf'); }
     @font-face { font-family: 'Work Sans'; font-weight: 600; src: url('fonts/WorkSans-SemiBold.ttf'); }` });
@@ -440,12 +442,13 @@ test('listan får plats med marginal: fritt valt datumintervall och stort belopp
     await Promise.all(['400 16px "Work Sans"', '600 16px "Work Sans"'].map((f) => document.fonts.load(f)));
   });
   assert.equal(await page.evaluate(() => document.fonts.check('600 16px "Work Sans"')), true);
-  assert.deepEqual((await listRows(page))[0],
-    ['7', 'Kund AB', '2026-09-13 – 2026-10-06', '2026-12-10', '2027-01-09', '125 000,00 kr', 'Utfärdad']);
-  assert.deepEqual(await page.locator('.zb-invoices__table thead th').allTextContents(),
-    ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
-  // Ägarens fönster är 1280 px med 125 % zoom, alltså cirka 1020 px för sidan. Tabellen ska rymmas
-  // i 1000 px, och dess minsta bredd lämna marginal (vikt 500 från Google Fonts ritas lite bredare).
+}
+
+/**
+ * Ägarens fönster är 1280 px med 125 % zoom, alltså cirka 1020 px för sidan. Tabellen ska rymmas
+ * i 1000 px, och dess minsta bredd lämna marginal (vikt 500 från Google Fonts ritas lite bredare).
+ */
+async function assertFitsZoomed(page) {
   await page.setViewportSize({ width: 1000, height: 800 });
   const size = await page.locator('.zb-invoices__tablewrap').evaluate((el) => {
     const table = el.querySelector('table');
@@ -456,6 +459,17 @@ test('listan får plats med marginal: fritt valt datumintervall och stort belopp
   });
   assert.ok(size.scroll <= size.client, `tabellen är ${size.scroll} px i en ruta på ${size.client} px`);
   assert.ok(size.smallest <= size.client - 30, `tabellen behöver minst ${size.smallest} px av ${size.client} px`);
+}
+
+test('listan får plats med marginal: fritt valt datumintervall och stort belopp', async (t) => {
+  const app = await open(t, WIDE_INVOICE);
+  const { page } = app;
+  await useWorkSans(page);
+  assert.deepEqual((await listRows(page))[0],
+    ['7', 'Kund AB', '2026-09-13 – 2026-10-06', '2026-12-10', '2027-01-09', '125 000,00 kr', 'Utfärdad']);
+  assert.deepEqual(await page.locator('.zb-invoices__table thead th').allTextContents(),
+    ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
+  await assertFitsZoomed(page);
   // Perioden bryts bara mellan datumen: varje rad är ett helt datum.
   const periodLines = await page.locator('.zb-invoices__period').first().evaluate((cell) => {
     const lines = new Map();
@@ -473,6 +487,16 @@ test('listan får plats med marginal: fritt valt datumintervall och stort belopp
   });
   assert.ok(periodLines.every((l) => /^\d{4}-\d{2}-\d{2}( –)?$/.test(l)) || periodLines.length === 1,
     `perioden bryts så här: ${JSON.stringify(periodLines)}`);
+  assert.deepEqual(app.errors, []);
+});
+
+test('intäktsvyn (fakturamanad) får också plats med marginal', async (t) => {
+  const app = await open(t, { ...WIDE_INVOICE, hash: '#/fakturor?fakturamanad=2026-12',
+    ready: '.zb-invoices[data-state="ready"][data-revenue="2026-12"]' });
+  const { page } = app;
+  await useWorkSans(page);
+  assert.equal((await listRows(page)).length, 1);
+  await assertFitsZoomed(page);
   assert.deepEqual(app.errors, []);
 });
 
@@ -1145,7 +1169,7 @@ test('fakturor: fakturamanad=2026-11 visar intäktens rader och summan exkl. mom
     ['20', plain(formatKronor(-a.amount_ex_vat_ore))], ['8', plain(formatKronor(b.amount_ex_vat_ore))], ['7', plain(formatKronor(a.amount_ex_vat_ore))],
   ]);
   assert.deepEqual(await cells(page.locator('.zb-invoices__table thead tr')),
-    [['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp exkl. moms', 'Belopp inkl. moms', 'Status']]);
+    [['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp exkl. moms', 'Status']]);
   const sum = b.amount_ex_vat_ore;
   assert.equal(plain(await page.locator('.zb-invoices__revenueline').innerText()), `Intäkt exkl. moms november 2026: ${plain(formatKronor(sum))}`);
   // Samma summa som Översikt räknar för månaden.
