@@ -7,7 +7,7 @@ Appen får bara läsa. Behörigheterna är:
 - `https://www.googleapis.com/auth/spreadsheets.readonly`: läsa kalkylark.
 - `https://www.googleapis.com/auth/drive.metadata.readonly`: se namn och länkar för filerna i Drive, inte deras innehåll.
 
-Appen kan alltså inte ändra, flytta eller radera något i din Drive.
+Appen kan alltså inte ändra, flytta eller radera något i din Drive. (Om du också vill att appen sparar fakturor och säkerhetskopior i Drive, se avsnittet "Spara fakturor och säkerhetskopior i Drive" nedan.)
 
 ## 1. Skapa ett projekt
 
@@ -83,6 +83,26 @@ Exempel på de första raderna:
 ## Utländska köp i fliken Kostnader
 
 Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25, och appen räknar den omvända momsen själv. Kolumnen är bara för **tjänster**, till exempel licenser och prenumerationer. Varor som köps från utlandet hanteras inte, så stäm av dem med din redovisningskonsult.
+
+## Spara fakturor och säkerhetskopior i Drive
+
+Appen kan också lägga nya filer i din Drive: varje utfärdad faktura som PDF (och varje kreditfaktura) i en fakturamapp, och säkerhetskopian som en JSON-fil i en egen mapp. För det behöver appen behörigheten `https://www.googleapis.com/auth/drive.file`. Den betyder att appen bara kan skapa filer i de mappar du själv väljer. Den kan inte ändra eller radera något, inte ens filerna den själv har skapat.
+
+Appen lägger alltid till en ny fil. En faktura som du har lagt i mappen för hand blir därför dubbel när appen sparar den. Lägg inte fakturorna dit själv.
+
+Gör så här en gång:
+
+1. **Slå på Google Picker API.** Öppna [Google Cloud Console](https://console.cloud.google.com/) och välj samma projekt som inloggningen. Gå till **APIs & Services → Library**, sök på **Google Picker API**, öppna det och välj **Enable**.
+2. **Skapa en API-nyckel.** Gå till **APIs & Services → Credentials → Create credentials → API key**. Öppna nyckeln och begränsa den:
+   - **Application restrictions:** välj **Websites** och lägg till `https://zebastianolsson.github.io/*`.
+   - **API restrictions:** välj **Restrict key** och kryssa i **Google Picker API**.
+
+   Spara. Kopiera nyckeln, men lägg den aldrig i repot.
+3. **Lägg till behörigheten.** Gå till **Google Auth Platform** (äldre namn: **OAuth consent screen**) → **Data access** → **Add or remove scopes**. Lägg till `https://www.googleapis.com/auth/drive.file` och spara.
+4. **Uppdatera databasen.** Öppna SQL Editor i Supabase och kör `supabase/04_drive_spara.sql` (New query, klistra in hela filen, Run).
+5. **Ställ in appen.** Öppna **Inställningar**, klistra in API-nyckeln och välj **Spara nyckeln**. Välj **Anslut Drive** igen och godkänn den nya behörigheten. Välj sedan **Välj mapp** för både fakturamappen och säkerhetskopiemappen.
+
+När det är gjort sparas varje faktura i fakturamappen när du utfärdar eller krediterar den, så länge Drive är anslutet. Saknas några fakturor i Drive visas en rad **Synka till Drive** högst upp på sidan Fakturor. Säkerhetskopian sparar du med **Spara i Drive** under Säkerhetskopia i Inställningar.
 
 ## Om något inte fungerar
 

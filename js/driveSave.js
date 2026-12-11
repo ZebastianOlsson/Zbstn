@@ -43,11 +43,12 @@ export async function missingInvoices(api) {
   return invoices.filter((inv) => !done.has(inv.id));
 }
 
-async function fetchBytes(api, path, fetch) {
+/** Den sparade PDF:ens byte via en signerad adress som gäller en minut. */
+export async function fetchStoredPdf(api, path, fetchFn = globalThis.fetch) {
   const url = await api.signedUrl(PDF_BUCKET, path, 60);
   let response;
   try {
-    response = await fetch(url);
+    response = await fetchFn(url);
   } catch {
     throw new ApiError(MESSAGES.network);
   }
@@ -59,7 +60,7 @@ async function fetchBytes(api, path, fetch) {
 export async function saveInvoiceToDrive(api, google, invoiceId, folderId, { render = renderPdf, fetch = globalThis.fetch } = {}) {
   const path = await ensurePdf(api, { id: invoiceId }, render);
   const [inv] = await api.select('invoices', `select=id,number,status,is_credit_note&id=eq.${invoiceId}`);
-  const bytes = await fetchBytes(api, path, fetch);
+  const bytes = await fetchStoredPdf(api, path, fetch);
   const file = await google.createFile(folderId, { name: pdfFileName(inv), mimeType: 'application/pdf', bytes });
   await api.insert('invoice_drive_files', { invoice_id: invoiceId, drive_file_id: file.id, folder_id: folderId });
 }

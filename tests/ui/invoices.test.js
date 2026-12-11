@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, TEST_SESSION } from './harness.js';
+import { FAKE_GOOGLE_TOKEN } from './google.js';
 import { lineAmount, invoiceTotals } from '../../js/core/invoice.js';
 import { dashboardCards } from '../../js/core/dashboard.js';
 import { formatKronor } from '../../js/core/format.js';
@@ -37,11 +38,12 @@ const zb400 = (message) => ({ status: 400, json: { code: 'ZB400', message, detai
  * kreditering skapar en kreditfaktura med negativa rader och frigör tiden.
  * hooks.rpc[name](req, db) och hooks.upload(req, db) kan ge ett eget svar (eller kasta för nätfel).
  */
-function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, customers = [KUND, EXEMPEL] } = {}) {
+function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, customers = [KUND, EXEMPEL], driveFolder = null, driveTable = true } = {}) {
   const db = {
+    driveFiles: [],
     customers: customers.map((c) => ({ ...c })), projects: [LOPANDE, FORSTUDIE, EX_LOPANDE],
     entries: entries.map((e) => ({ ...e })), invoices: [], lines: [], spec: [], storage: new Map(),
-    settings: { ...SETTINGS }, missing, nextId: 100, rpcCalls: [],
+    settings: { ...SETTINGS, ...(driveFolder ? { invoices_folder_id: driveFolder } : {}) }, missing, nextId: 100, rpcCalls: [],
   };
   const customer = (id) => db.customers.find((c) => c.id === id);
   const project = (id) => db.projects.find((p) => p.id === id);
@@ -120,6 +122,7 @@ function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, custome
       rows = rows.filter((r) => {
         const v = r[key] == null ? null : String(r[key]);
         if (op === 'eq') return v === arg;
+        if (op === 'neq') return v !== arg;
         if (op === 'gte') return v >= arg;
         if (op === 'lte') return v <= arg;
         if (op === 'in') return arg.slice(1, -1).split(',').includes(v);
@@ -227,6 +230,21 @@ function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, custome
         return { json: page(rows, req.path) };
       },
     },
+    {
+      path: /^\/rest\/v1\/invoices\?/,
+      reply: (req) => ({ json: where(db.invoices.map((i) => ({ ...i, is_credit_note: i.credits_invoice_id != null })), req.path).sort((a, b) => a.number - b.number) }),
+    },
+    {
+      path: /^\/rest\/v1\/invoice_drive_files\?/,
+      reply: () => (driveTable ? { json: db.driveFiles } : { status: 404, json: { code: '42P01', message: 'relation does not exist' } }),
+    },
+    {
+      method: 'POST', path: /^\/rest\/v1\/invoice_drive_files/,
+      reply: (req) => {
+        db.driveFiles.push(req.body);
+        return { status: 201 };
+      },
+    },
     { path: /^\/rest\/v1\/invoice_lines\?/, reply: (req) => ({ json: page(where(db.lines, req.path).sort((a, b) => a.id - b.id), req.path) }) },
     { path: /^\/rest\/v1\/invoice_specification\?/, reply: (req) => ({ json: page(where(db.spec, req.path).sort(byDateId), req.path) }) },
     {
@@ -262,9 +280,9 @@ function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, custome
   return { db, routes };
 }
 
-async function open(t, { hash, ready, ...options } = {}) {
+async function open(t, { hash, ready, google, ...options } = {}) {
   const fake = fakeDb(options);
-  const app = await openApp({ hash, now: NOW, routes: fake.routes });
+  const app = await openApp({ hash, now: NOW, routes: fake.routes, google });
   t.after(app.close);
   if (ready) await app.page.locator(ready).waitFor();
   return { ...app, db: fake.db };
@@ -1113,4 +1131,148 @@ test('fakturor: ändrad status släpper intäktsfiltret', async (t) => {
   assert.equal(await page.evaluate(() => location.hash), '#/fakturor?kund=2');
   assert.equal(await page.locator('.zb-invoices__revenueline').count(), 0);
   assert.deepEqual(app.errors, []);
+});
+
+// ---- Spara i Drive ----
+
+const DRIVE_MESSAGE = 'Fakturan är utfärdad, men den kunde inte sparas i Drive. Använd Synka till Drive på Fakturor.';
+const CREDIT_DRIVE_MESSAGE = 'Kreditfakturan är utfärdad, men den kunde inte sparas i Drive. Använd Synka till Drive på Fakturor.';
+const FOLDER = 'Fold3r_Id-0123456789';
+const ISSUED_NOV = { issued: { invoice_date: '2026-11-30', due_date: '2026-12-30' } };
+const uploads = (app) => app.google.requests.filter((r) => r.path.startsWith('/upload/drive/v3/files'));
+const driveWrites = (app) => app.requests.filter((r) => r.method === 'POST' && /\/invoice_drive_files/.test(r.path));
+
+/** Lägger in en Drive-token med ett startskript och laddar om sidan, som i inställningarnas tester. */
+async function connectDrive(app, ready) {
+  await app.page.context().addInitScript(([token, expiresAt]) => {
+    if (sessionStorage.getItem('zb.seeded')) return;
+    sessionStorage.setItem('zb.seeded', '1');
+    sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt }));
+  }, [FAKE_GOOGLE_TOKEN, new Date(NOW).getTime() + 3600_000]);
+  await app.page.reload();
+  await app.page.locator(ready).waitFor();
+  app.requests.length = 0;
+}
+
+async function issueDraft(app) {
+  const { page } = app;
+  await page.getByRole('button', { name: 'Utfärda faktura' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Utfärda' }).click();
+  await page.getByRole('heading', { name: 'Faktura 7', exact: true }).waitFor();
+}
+
+test('utfärda: sparas i Drive när mappen är vald', async (t) => {
+  const app = await openDraft(t, { driveFolder: FOLDER });
+  await connectDrive(app, '.zb-invoice[data-state="ready"]');
+  await issueDraft(app);
+  await app.page.getByRole('button', { name: 'Ladda ned PDF' }).waitFor();
+  await waitUntil(() => driveWrites(app).length === 1);
+  const [upload, ...rest] = uploads(app);
+  assert.deepEqual(rest, []);
+  assert.match(upload.bytes.toString('latin1'), /"name":"Faktura-7\.pdf"/);
+  assert.equal(driveWrites(app)[0].body.invoice_id, 100);
+  assert.equal(driveWrites(app)[0].body.folder_id, FOLDER);
+  assert.equal(await app.page.locator('.zb-error').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('utfärda: Drive-fel stoppar inte utfärdandet', async (t) => {
+  const app = await openDraft(t, {
+    driveFolder: FOLDER, google: { upload: () => ({ status: 403, json: { error: { errors: [{ reason: 'insufficientPermissions' }] } } }) },
+  });
+  await connectDrive(app, '.zb-invoice[data-state="ready"]');
+  await issueDraft(app);
+  await app.page.locator('.zb-invoice__status', { hasText: 'Utfärdad' }).waitFor();
+  await app.page.getByText(DRIVE_MESSAGE).waitFor();
+  assert.equal(app.db.invoices[0].status, 'issued');
+  assert.deepEqual(driveWrites(app), []);
+});
+
+test('utfärda: utan Drive-anslutning görs inget försök', async (t) => {
+  const app = await openDraft(t, { driveFolder: FOLDER });
+  await issueDraft(app);
+  await app.page.getByRole('button', { name: 'Ladda ned PDF' }).waitFor();
+  assert.deepEqual(uploads(app), []);
+  assert.deepEqual(driveWrites(app), []);
+  assert.equal(await app.page.locator('.zb-error').count(), 0);
+});
+
+test('utfärda: när PDF:en misslyckas görs inget försök mot Drive', async (t) => {
+  const app = await openDraft(t, {
+    driveFolder: FOLDER, hooks: { upload: () => ({ status: 500, json: { message: 'fel' } }) },
+  });
+  await connectDrive(app, '.zb-invoice[data-state="ready"]');
+  await issueDraft(app);
+  await app.page.getByText(PDF_FAILED).waitFor();
+  assert.deepEqual(uploads(app), []);
+});
+
+test('kreditera: kreditfakturan sparas i Drive, fel visas utan att stoppa krediteringen', async (t) => {
+  const ok = await open(t, { hash: '#/fakturor/100', ready: '.zb-invoice[data-state="ready"]', entries: NOVEMBER,
+    invoices: [{ entryIds: [1, 2], ...ISSUED_NOV }], driveFolder: FOLDER });
+  await connectDrive(ok, '.zb-invoice[data-state="ready"]');
+  await ok.page.getByRole('button', { name: 'Kreditera', exact: true }).click();
+  await ok.page.getByRole('dialog').getByRole('button', { name: 'Kreditera' }).click();
+  await ok.page.getByRole('heading', { name: 'Kreditfaktura 8' }).waitFor();
+  await waitUntil(() => driveWrites(ok).length === 1);
+  assert.match(uploads(ok)[0].bytes.toString('latin1'), /"name":"Kreditfaktura-8\.pdf"/);
+  assert.equal(await ok.page.locator('.zb-error').count(), 0);
+
+  const bad = await open(t, { hash: '#/fakturor/100', ready: '.zb-invoice[data-state="ready"]', entries: NOVEMBER,
+    invoices: [{ entryIds: [1, 2], ...ISSUED_NOV }], driveFolder: FOLDER,
+    google: { upload: () => ({ status: 403, json: { error: { errors: [{ reason: 'insufficientPermissions' }] } } }) } });
+  await connectDrive(bad, '.zb-invoice[data-state="ready"]');
+  await bad.page.getByRole('button', { name: 'Kreditera', exact: true }).click();
+  await bad.page.getByRole('dialog').getByRole('button', { name: 'Kreditera' }).click();
+  await bad.page.getByText(CREDIT_DRIVE_MESSAGE).waitFor();
+});
+
+const TWO_ISSUED = { entries: NOVEMBER, driveFolder: FOLDER, invoices: [{ entryIds: [1], ...ISSUED_NOV }, { entryIds: [3], ...ISSUED_NOV }] };
+const driveLine = (page) => page.locator('.zb-invoices__drive');
+
+test('fakturor: synkraden visar antal och synkar', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const app = await open(t, { ...TWO_ISSUED, hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]',
+    google: { upload: async () => { await gate; return { json: { id: 'F1le_Id-0123456789' } }; } } });
+  await connectDrive(app, '.zb-invoices[data-state="ready"]');
+  const { page } = app;
+  await driveLine(page).getByText('2 fakturor finns inte i Drive').waitFor();
+  const button = driveLine(page).getByRole('button', { name: 'Synka till Drive' });
+  await button.click();
+  await page.getByRole('button', { name: 'Synkar…' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Synkar…' }).isDisabled(), true);
+  release();
+  await driveLine(page).getByRole('status').getByText('Alla fakturor finns i Drive.').waitFor();
+  assert.equal(uploads(app).length, 2);
+  assert.equal(driveWrites(app).length, 2);
+  assert.deepEqual(app.errors, []);
+});
+
+test('fakturor: en saknad faktura skrivs i singular', async (t) => {
+  const app = await open(t, { ...TWO_ISSUED, hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]' });
+  app.db.driveFiles.push({ invoice_id: 100 });
+  await app.page.reload();
+  await driveLine(app.page).getByText('1 faktura finns inte i Drive').waitFor();
+});
+
+test('fakturor: synk som stoppar halvvägs', async (t) => {
+  let calls = 0;
+  const app = await open(t, { ...TWO_ISSUED, hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]',
+    google: { upload: () => (++calls === 1 ? { json: { id: 'F1le_Id-0123456789' } } : { status: 404, json: { error: { message: 'File not found' } } }) } });
+  await connectDrive(app, '.zb-invoices[data-state="ready"]');
+  const { page } = app;
+  await driveLine(page).getByRole('button', { name: 'Synka till Drive' }).click();
+  await page.locator('.zb-invoices__drive .zb-error').getByText(/Mappen hittades inte i Drive/).waitFor();
+  await driveLine(page).getByText('1 faktura finns inte i Drive').waitFor();
+  assert.equal(driveWrites(app).length, 1);
+});
+
+test('fakturor: utan 04 ritas listan som vanligt', async (t) => {
+  const app = await open(t, { ...TWO_ISSUED, driveTable: false, hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]' });
+  await app.page.locator('.zb-invoices__table').waitFor();
+  assert.equal((await listRows(app.page)).length, 2);
+  await waitUntil(() => app.requests.some((r) => /invoice_drive_files/.test(r.path)));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await app.page.locator('.zb-invoices__drive').count(), 0);
 });

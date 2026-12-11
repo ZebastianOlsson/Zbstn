@@ -4,13 +4,14 @@
 // sina frysta rader. Utkastets formulär byggs en gång och ligger kvar när sidan uppdateras, så att det ägaren
 // skrivit inte försvinner.
 import { h, busy, showError, clearError, errorText, confirmDialog } from '../ui.js';
-import { ApiError, MESSAGES } from '../api.js';
+import { ApiError } from '../api.js';
 import { formatHours, parseIsoDate } from '../core/format.js';
 import { displayStatus, STATUS_LABEL, periodText, dueDate } from '../core/invoice.js';
 import { buildInvoiceDocument } from '../core/invoiceDocument.js';
 import { parseNotes, notesSummary } from '../core/notes.js';
 import { renderPdf } from '../pdf/browser.js';
-import { documentInput, ensurePdf, unbilledEntries, readinessLinks, pdfFileName, PDF_BUCKET } from '../invoiceData.js';
+import { documentInput, ensurePdf, unbilledEntries, readinessLinks, pdfFileName } from '../invoiceData.js';
+import { fetchStoredPdf, readDriveTargets, saveInvoiceToDrive } from '../driveSave.js';
 
 const NOT_FOUND = 'Fakturan finns inte.';
 const issueQuestion = (date, due) =>
@@ -20,6 +21,8 @@ const ALREADY_CREDITED = 'Fakturan är redan krediterad.';
 // Samma mening som databasen (zb_check_invoice_date). Ett datum framåt i tiden skulle låsa nummerserien.
 const FUTURE_DATE = 'Fakturadatumet kan inte vara senare än idag.';
 const PDF_FAILED = 'Fakturan är utfärdad, men PDF:en kunde inte sparas.';
+const DRIVE_FAILED = 'Fakturan är utfärdad, men den kunde inte sparas i Drive. Använd Synka till Drive på Fakturor.';
+const CREDIT_DRIVE_FAILED = 'Kreditfakturan är utfärdad, men den kunde inte sparas i Drive. Använd Synka till Drive på Fakturor.';
 const SAVE_DRAFT_FIRST = 'Spara ändringarna i utkastet först.';
 const DELETE_QUESTION = 'Ta bort utkastet? Tiden på det blir ofakturerad igen.';
 const DATE_ERROR = 'Skriv datumen som ÅÅÅÅ-MM-DD.';
@@ -85,12 +88,29 @@ const entryLabel = (verb, e) => `${verb} ${e.date}, ${e.projectName}, ${formatHo
 
 // ---- Sidan ----
 
-/** ctx = { api, navigate, setLeaveGuard, params: { id }, today } */
-export async function render(el, { api, navigate, setLeaveGuard, params, today }) {
+/** ctx = { api, google, navigate, setLeaveGuard, params: { id }, today } */
+export async function render(el, { api, google, navigate, setLeaveGuard, params, today }) {
   if (!/^[0-9]+$/.test(params.id)) throw new ApiError(NOT_FOUND);
   const id = Number(params.id);
   const root = h('div', { class: 'zb-invoice', 'data-state': 'loading' });
   el.replaceChildren(root);
+
+  /**
+   * Sparar den utfärdade fakturans PDF i Drive när Drive är anslutet och fakturamappen vald. Mapparna läses nu,
+   * inte vid sidans start. Kastar aldrig: svarar failedText vid fel och annars null.
+   */
+  async function saveToDrive(invoiceId, failedText) {
+    try {
+      if (!google.isConnected()) return null;
+      const targets = await readDriveTargets(api);
+      if (!targets?.invoicesFolderId) return null;
+      await saveInvoiceToDrive(api, google, invoiceId, targets.invoicesFolderId);
+      return null;
+    } catch (err) {
+      console.error('Fakturan kunde inte sparas i Drive', err);
+      return failedText;
+    }
+  }
 
   /** Den ritade vyn: { status, dirty(), update(data) }. update finns bara för utkastet. */
   let view = null;
@@ -320,11 +340,11 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
             await api.rpc('issue_invoice', { p_invoice_id: id, p_invoice_date: date, p_due_date: dueIso });
             try {
               await ensurePdf(api, { id }, renderPdf);
-              return null;
             } catch (err) {
               console.error('PDF:en kunde inte sparas', err);
               return PDF_FAILED;
             }
+            return saveToDrive(id, DRIVE_FAILED);
           }, 'Utfärdar…');
         } catch (err) {
           // En annan flik eller ett tidigare försök hann först: visa den utfärdade fakturan.
@@ -568,6 +588,8 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
             }
             try {
               await ensurePdf(api, { id: creditId }, renderPdf);
+              const driveNotice = await saveToDrive(creditId, CREDIT_DRIVE_FAILED);
+              if (driveNotice) pendingNotice = { id: creditId, text: driveNotice };
             } catch (err) {
               console.error('Kreditfakturans PDF kunde inte sparas', err);
               pendingNotice = { id: creditId, text: PDF_FAILED };
@@ -596,17 +618,9 @@ export async function render(el, { api, navigate, setLeaveGuard, params, today }
     return { status: 'issued', el, dirty: () => inputs.some((input) => input.value !== today) };
   }
 
-  /** Den sparade PDF:en via en signerad adress som gäller en minut. */
+  /** Den sparade PDF:en som en Blob för nedladdning. */
   async function fetchPdf(path) {
-    const url = await api.signedUrl(PDF_BUCKET, path, 60);
-    let response;
-    try {
-      response = await fetch(url);
-    } catch {
-      throw new ApiError(MESSAGES.network);
-    }
-    if (!response.ok) throw new ApiError(MESSAGES.generic, { status: response.status });
-    return new Blob([await response.arrayBuffer()], { type: 'application/pdf' });
+    return new Blob([await fetchStoredPdf(api, path)], { type: 'application/pdf' });
   }
 
   await refresh(notice);

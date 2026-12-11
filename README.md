@@ -14,19 +14,21 @@ Datan finns bara i Supabase. Sätt upp databasen så här:
 
 1. Öppna SQL Editor i Supabase-projektet och kör `supabase/01_grund.sql` (New query, klistra in hela filen, Run).
 2. Kör sedan `supabase/02_fakturering.sql` på samma sätt.
-3. Kör sist `supabase/03_drive.sql` på samma sätt.
-4. Skapa kontot under Authentication → Users → Add user.
-5. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
+3. Kör sedan `supabase/03_drive.sql` på samma sätt.
+4. Kör sist `supabase/04_drive_spara.sql` på samma sätt.
+5. Skapa kontot under Authentication → Users → Add user.
+6. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
 
 Att tänka på när skripten körs:
 
-- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`, och `03_drive.sql` efter båda.
-- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql` och `03_drive.sql` bort. Kör därför alltid `02_fakturering.sql` och sedan `03_drive.sql` igen efter varje körning av `01_grund.sql`.
+- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`, `03_drive.sql` efter båda och `04_drive_spara.sql` efter alla tre.
+- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql`, `03_drive.sql` och `04_drive_spara.sql` bort. Kör därför alltid `02_fakturering.sql`, `03_drive.sql` och sedan `04_drive_spara.sql` igen efter varje körning av `01_grund.sql`.
 - `03_drive.sql` lägger till kolumnerna för kalkylarkets och kvittomappens Drive-id i inställningarna.
+- `04_drive_spara.sql` lägger till mapparna och API-nyckeln för Spara i Drive samt tabellen som visar vilka fakturor som redan ligger i Drive. Stegen för Google finns i `docs/google-drive.md`.
 - Skripten tål att köras om på live-data. De skapar bara det som saknas, ersätter funktioner, regler och behörigheter, och tar aldrig bort data.
 - `02_fakturering.sql` skapar också den privata Storage-fickan `fakturor` där fakturornas PDF:er sparas.
 - Det är alltid säkert att köra `02_fakturering.sql` igen, även om en tidigare version av filen redan har körts. Den senaste versionen lägger till spärren mot fakturadatum efter idag, sparar bolagets uppgifter på varje utfärdad faktura och kontrollerar PDF:ens sökväg. Kör den en gång till om du körde den före den ändringen. Fakturor som redan utfärdats behåller sina uppgifter; en PDF som skapas för dem senare tar bolagets uppgifter från Inställningar.
-- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`04_…sql` och så vidare), inte i de befintliga.
+- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`05_…sql` och så vidare), inte i de befintliga.
 
 ## Google Drive
 

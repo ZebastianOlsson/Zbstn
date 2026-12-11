@@ -1,8 +1,10 @@
 // Fakturorna: lista med status, belopp och förfallodatum, filter på status, kund, betalt år och intäkt i adressen.
-import { h } from '../ui.js';
+import { h, busy, showError, clearError, errorText } from '../ui.js';
 import { formatKronor, monthName } from '../core/format.js';
 import { displayStatus, periodText, STATUS_LABEL } from '../core/invoice.js';
 import { filterInvoices } from '../invoiceData.js';
+import { missingInvoices, readDriveTargets, syncInvoices } from '../driveSave.js';
+import { GoogleError } from '../google.js';
 
 const STATUS_CHOICES = [
   ['all', 'Alla'],
@@ -24,13 +26,13 @@ const YEAR = /^[0-9]{4}$/;
 const MONTH = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 
 /**
- * ctx = { api, navigate, params: { status?, kund?, betald?, fakturaar?, fakturamanad? }, today }
+ * ctx = { api, google, navigate, params: { status?, kund?, betald?, fakturaar?, fakturamanad? }, today }
  * betald=ÅÅÅÅ visar exakt de rader som kortet Betalt i år på Översikt räknar (countsAsPaidIn), med summan ovanför.
  * fakturaar=ÅÅÅÅ och fakturamanad=ÅÅÅÅ-MM (som vinner) visar exakt de rader som Översikt räknar som intäkt
  * (countsAsRevenue), med summan exkl. moms ovanför. Då gäller varken status eller kund; byter ägaren någon av dem
  * lämnar hon det urvalet.
  */
-export async function render(el, { api, navigate, params, today }) {
+export async function render(el, { api, google, navigate, params, today }) {
   const revenuePeriod = MONTH.test(params.fakturamanad ?? '') ? params.fakturamanad
     : YEAR.test(params.fakturaar ?? '') ? params.fakturaar : '';
   const paidYear = !revenuePeriod && YEAR.test(params.betald ?? '') ? params.betald : '';
@@ -80,6 +82,54 @@ export async function render(el, { api, navigate, params, today }) {
   if (paidYear) box.dataset.paid = paidYear;
   if (revenuePeriod) box.dataset.revenue = revenuePeriod;
   box.dataset.state = 'ready';
+  // Synkraden hämtas efter att tabellen ritats, så att listan inte väntar på den.
+  addDriveLine(box, api, google);
+}
+
+const missingText = (n) => (n === 1 ? '1 faktura finns inte i Drive' : `${n} fakturor finns inte i Drive`);
+
+/** Raden mellan filtren och tabellen när fakturamappen är vald och utfärdade fakturor saknas i Drive. Fel här ritar ingen rad. */
+async function addDriveLine(box, api, google) {
+  let folderId;
+  let missing;
+  try {
+    const targets = await readDriveTargets(api);
+    if (!targets?.invoicesFolderId) return;
+    folderId = targets.invoicesFolderId;
+    missing = await missingInvoices(api);
+  } catch (err) {
+    console.error('Synkraden kunde inte hämtas', err);
+    return;
+  }
+  if (missing.length === 0 || !box.isConnected) return;
+  const text = h('p', { class: 'zb-body zb-invoices__driveline' }, missingText(missing.length));
+  const button = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost' }, 'Synka till Drive');
+  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const line = h('section', { class: 'zb-invoices__drive', 'aria-label': 'Drive' },
+    h('div', { class: 'zb-invoices__drivebar' }, text, button), status);
+  box.querySelector('.zb-invoices__filters').after(line);
+
+  button.addEventListener('click', async () => {
+    clearError(line);
+    status.textContent = '';
+    try {
+      await busy(button, async () => {
+        if (!google.isConnected()) await google.connect();
+        await syncInvoices(api, google, folderId);
+      }, 'Synkar…');
+    } catch (err) {
+      showError(line, err instanceof GoogleError ? err.message : errorText(err));
+      try {
+        text.textContent = missingText((await missingInvoices(api)).length);
+      } catch (countErr) {
+        console.error('Antalet kunde inte räknas om', countErr);
+      }
+      return;
+    }
+    text.remove();
+    button.remove();
+    status.textContent = 'Alla fakturor finns i Drive.';
+  });
 }
 
 /** '2026' eller 'december 2026'. */
