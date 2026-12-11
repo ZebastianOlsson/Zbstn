@@ -23,6 +23,14 @@ test('tom rad hoppas över och radnumren följer arket', () => {
   assert.equal(t.lines[1].isEmpty('Datum'), false);
 });
 
+test('rad med bara tomma kryssrutor (false) hoppas över', () => {
+  const t = readTable(
+    [['Datum', 'Vad', 'Klar'], ['2026-01-01', 'a', false], ['', '', false], [undefined, undefined, false], ['', 'b', false], ['', '', true]],
+    ['Datum'],
+  );
+  assert.deepEqual(t.lines.map((l) => l.row), [2, 5, 6]);
+});
+
 test('parseSheetDate: datumtal, text och ogiltigt', () => {
   assert.equal(parseSheetDate(46357), serialDateToIso(46357));
   assert.equal(parseSheetDate('2026-12-01'), '2026-12-01');

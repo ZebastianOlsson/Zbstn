@@ -13,7 +13,7 @@ export function parseSheetDate(cell) {
   return typeof cell === 'string' ? parseIsoDate(cell) : null;
 }
 
-// row är arkets radnummer (rubriken är rad 1). Helt tomma rader hoppas över.
+// row är arkets radnummer (rubriken är rad 1). Tomma rader hoppas över.
 export function readTable(values, requiredHeaders) {
   const header = Array.isArray(values?.[0]) ? values[0] : [];
   const column = new Map();
@@ -27,7 +27,8 @@ export function readTable(values, requiredHeaders) {
   const lines = [];
   for (let i = 1; i < (values?.length ?? 0); i += 1) {
     const line = Array.isArray(values[i]) ? values[i] : [];
-    if (line.every(isBlank)) continue;
+    // En tom kryssruta är false. En rad med bara tomma kryssrutor räknas som tom.
+    if (line.every((c) => isBlank(c) || c === false)) continue;
     const cell = (name) => line[column.get(headerKey(name))];
     lines.push({ row: i + 1, cell, isEmpty: (name) => isBlank(cell(name)) });
   }
