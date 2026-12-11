@@ -40,15 +40,17 @@ function fakeGis(reply) {
   return gis;
 }
 
-function setup({ handler = () => json(200, {}), stored = token(), gis, now = () => NOW, clientId = CLIENT_ID } = {}) {
+function setup({
+  handler = () => json(200, {}), stored = token(), gis, now = () => NOW, clientId = CLIENT_ID, loadPicker,
+} = {}) {
   const calls = [];
   const storage = memoryStorage(stored ? { [KEY]: stored } : {});
   const fetch = async (url, init = {}) => {
-    calls.push({ url: String(url), headers: init.headers ?? {} });
+    calls.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers ?? {}, body: init.body });
     return handler(new URL(String(url)), calls);
   };
   const loadGis = gis && (async () => { gis.loads += 1; return gis; });
-  const google = createGoogle({ clientId, storage, fetch, now, loadGis });
+  const google = createGoogle({ clientId, storage, fetch, now, loadGis, loadPicker });
   return { google, calls, storage };
 }
 
@@ -69,9 +71,10 @@ test('isConfigured och isConnected', () => {
   assert.equal(setup({ stored: token({ expiresAt: NOW + 60_001 }) }).google.isConnected(), true);
 });
 
-test('behörigheterna är exakt de två läsande', () => {
+test('behörigheterna är exakt de två läsande och drive.file', () => {
   assert.equal(GOOGLE_SCOPES,
-    'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly');
+    'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly '
+    + 'https://www.googleapis.com/auth/drive.file');
 });
 
 test('connect laddar skriptet en gång och sparar token med utgångstid', async () => {
@@ -287,4 +290,180 @@ test('listFolderTree går högst 5 nivåer ned', async () => {
   const files = await google.listFolderTree('N0_000000000');
   assert.deepEqual(files.map((f) => f.folderPath).sort(), ['', 'm1', 'm1/m2', 'm1/m2/m3', 'm1/m2/m3/m4', 'm1/m2/m3/m4/m5']);
   assert.deepEqual(calls.map((c) => level(new URL(c.url))), [0, 1, 2, 3, 4, 5]);
+});
+
+// ---- createFile ----
+
+const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
+const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x80]); // %PDF + icke-text
+const FILE = { name: 'Faktura-7.pdf', mimeType: 'application/pdf', bytes: PDF_BYTES };
+
+test('createFile: skickar till mappen med token', async () => {
+  const { google, calls } = setup({ handler: () => json(200, { id: 'F1le_Id-0123456789' }) });
+  assert.deepEqual(await google.createFile(FOLDER, FILE), { id: 'F1le_Id-0123456789' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, UPLOAD_URL);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.Authorization, 'Bearer test-google-token');
+  const boundary = /^multipart\/related; boundary=(.+)$/.exec(calls[0].headers['Content-Type'])[1];
+  const body = Buffer.from(await calls[0].body.arrayBuffer());
+  const text = body.toString('latin1');
+  assert.ok(text.includes('"parents":["Fold3r_Id-0123456789"]'));
+  assert.ok(text.includes('"name":"Faktura-7.pdf"'));
+  assert.ok(text.includes('"mimeType":"application/pdf"'));
+  assert.ok(text.startsWith(`--${boundary}\r\n`));
+  assert.ok(text.endsWith(`\r\n--${boundary}--`));
+  assert.ok(body.includes(Buffer.from(PDF_BYTES)), 'filens bytes ska vara oförändrade');
+});
+
+test('createFile: tar emot Blob', async () => {
+  const { google, calls } = setup({ handler: () => json(200, { id: 'F1le_Id-0123456789' }) });
+  await google.createFile(FOLDER, { ...FILE, bytes: new Blob([PDF_BYTES]) });
+  assert.ok(Buffer.from(await calls[0].body.arrayBuffer()).includes(Buffer.from(PDF_BYTES)));
+});
+
+test('createFile: felkoder', async (t) => {
+  quietConsole(t);
+  const forbidden = (reason) => json(403, { error: { errors: [{ reason }] } });
+  const cases = [
+    [() => json(401, {}), 'expired', true],
+    [() => json(404, {}), 'folder_missing', false],
+    [() => forbidden('insufficientPermissions'), 'expired', true],
+    [() => json(403, {}), 'expired', true],
+    [() => forbidden('storageQuotaExceeded'), 'drive_full', false],
+    [() => forbidden('userRateLimitExceeded'), 'unreachable', false],
+    [() => forbidden('rateLimitExceeded'), 'unreachable', false],
+    [() => json(413, {}), 'unreachable', false],
+    [() => json(500, {}), 'unreachable', false],
+    [() => { throw new TypeError('Failed to fetch'); }, 'unreachable', false],
+    [() => new Response('<html>', { status: 200 }), 'unreachable', false],
+  ];
+  for (const [handler, code, removed] of cases) {
+    const { google, storage } = setup({ handler });
+    await assert.rejects(google.createFile(FOLDER, FILE), (err) => {
+      assert.ok(err instanceof GoogleError);
+      assert.equal(err.code, code);
+      return true;
+    });
+    assert.equal(storage.getItem(KEY) === null, removed, code);
+  }
+});
+
+test('createFile: 404 ger folder_missing', async () => {
+  const { google } = setup({ handler: () => json(404, { error: { code: 404 } }) });
+  await assert.rejects(google.createFile(FOLDER, FILE),
+    { code: 'folder_missing', message: 'Mappen hittades inte i Drive. Välj mappen igen i Inställningar.' });
+});
+
+test('createFile: 403 utan drive.file ger expired och tar bort token', async () => {
+  const { google, storage } = setup({ handler: () => json(403, { error: { errors: [{ reason: 'insufficientPermissions' }] } }) });
+  await assert.rejects(google.createFile(FOLDER, FILE), { code: 'expired' });
+  assert.equal(storage.getItem(KEY), null);
+});
+
+test('createFile: full Drive ger drive_full', async () => {
+  const { google, storage } = setup({ handler: () => json(403, { error: { errors: [{ reason: 'storageQuotaExceeded' }] } }) });
+  await assert.rejects(google.createFile(FOLDER, FILE), { code: 'drive_full', message: 'Din Google Drive är full.' });
+  assert.notEqual(storage.getItem(KEY), null);
+});
+
+test('createFile: nätfel ger unreachable', async (t) => {
+  quietConsole(t);
+  const { google } = setup({ handler: () => { throw new TypeError('Failed to fetch'); } });
+  await assert.rejects(google.createFile(FOLDER, FILE), { code: 'unreachable' });
+});
+
+test('createFile: utan token ger not_connected', async () => {
+  const { google, calls } = setup({ stored: null });
+  await assert.rejects(google.createFile(FOLDER, FILE), { code: 'not_connected' });
+  assert.equal(calls.length, 0);
+});
+
+// ---- pickFolder ----
+
+const API_KEY = 'AIzaTEST_fake-key_0123456789';
+
+/** Påhittad picker. reply(builder) körs när setVisible(true) anropas och svarar med callbackens argument. */
+function fakePicker(reply) {
+  const picker = {
+    builders: [], views: [], loads: 0,
+    ViewId: { FOLDERS: 'folders' },
+    Action: { PICKED: 'picked', CANCEL: 'cancel' },
+    DocsView: class {
+      constructor(viewId) { this.viewId = viewId; this.calls = {}; picker.views.push(this); }
+      setSelectFolderEnabled(v) { this.calls.selectFolder = v; return this; }
+      setIncludeFolders(v) { this.calls.includeFolders = v; return this; }
+      setMimeTypes(v) { this.calls.mimeTypes = v; return this; }
+    },
+    PickerBuilder: class {
+      constructor() { this.settings = {}; picker.builders.push(this.settings); }
+      addView(v) { this.settings.view = v; return this; }
+      setOAuthToken(v) { this.settings.oauthToken = v; return this; }
+      setDeveloperKey(v) { this.settings.developerKey = v; return this; }
+      setAppId(v) { this.settings.appId = v; return this; }
+      setLocale(v) { this.settings.locale = v; return this; }
+      setCallback(v) { this.settings.callback = v; return this; }
+      build() { return { setVisible: (visible) => { if (visible) reply(this.settings); } }; }
+    },
+  };
+  return picker;
+}
+
+const pickerLoader = (picker) => async () => { picker.loads += 1; return picker; };
+
+test('pickFolder: utan nyckel ger no_api_key', async () => {
+  const picker = fakePicker(() => {});
+  const { google } = setup({ loadPicker: pickerLoader(picker) });
+  for (const key of ['', undefined, null]) {
+    await assert.rejects(google.pickFolder(key), { code: 'no_api_key', message: 'Lägg in API-nyckeln först.' });
+  }
+  assert.equal(picker.loads, 0);
+});
+
+test('pickFolder: utan token ger not_connected', async () => {
+  const picker = fakePicker(() => {});
+  const { google } = setup({ stored: null, loadPicker: pickerLoader(picker) });
+  await assert.rejects(google.pickFolder(API_KEY), { code: 'not_connected' });
+});
+
+test('pickFolder: vald mapp', async () => {
+  const picker = fakePicker((s) => s.callback({ action: 'picked', docs: [{ id: FOLDER, name: 'Fakturor', extra: 1 }] }));
+  const { google } = setup({ loadPicker: pickerLoader(picker) });
+  assert.deepEqual(await google.pickFolder(API_KEY), { id: FOLDER, name: 'Fakturor' });
+  const [settings] = picker.builders;
+  assert.equal(settings.developerKey, API_KEY);
+  assert.equal(settings.appId, 'test');
+  assert.equal(settings.oauthToken, 'test-google-token');
+  assert.equal(settings.locale, 'sv');
+  assert.equal(settings.view, picker.views[0]);
+  assert.equal(picker.views[0].viewId, 'folders');
+  assert.deepEqual(picker.views[0].calls,
+    { selectFolder: true, includeFolders: true, mimeTypes: 'application/vnd.google-apps.folder' });
+});
+
+test('pickFolder: avbruten ger null', async () => {
+  const picker = fakePicker((s) => s.callback({ action: 'cancel' }));
+  const { google } = setup({ loadPicker: pickerLoader(picker) });
+  assert.equal(await google.pickFolder(API_KEY), null);
+});
+
+test('pickFolder: öppnar väljaren direkt i klicket när skriptet redan är laddat', async () => {
+  let opened = 0;
+  const picker = fakePicker((s) => { opened += 1; s.callback({ action: 'cancel' }); });
+  const { google } = setup({ loadPicker: pickerLoader(picker) });
+  await google.pickFolder(API_KEY); // laddar
+  const pending = google.pickFolder(API_KEY);
+  assert.equal(opened, 2); // byggd synkront, ingen väntan
+  await pending;
+  assert.equal(picker.loads, 1);
+});
+
+test('pickFolder: skript som inte går att ladda ger unreachable, och nästa försök laddar igen', async (t) => {
+  quietConsole(t);
+  let loads = 0;
+  const picker = fakePicker((s) => s.callback({ action: 'cancel' }));
+  const { google } = setup({ loadPicker: async () => { loads += 1; if (loads === 1) throw new Error('nät'); return picker; } });
+  await assert.rejects(google.pickFolder(API_KEY), { code: 'unreachable' });
+  assert.equal(await google.pickFolder(API_KEY), null);
+  assert.equal(loads, 2);
 });

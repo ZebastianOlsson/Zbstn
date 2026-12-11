@@ -1,13 +1,18 @@
-// Drive-anslutningen: Googles inloggning (Google Identity Services) och två läsande anrop, ett mot Sheets
-// och ett mot Drive. Appen kan bara läsa: behörigheterna är spreadsheets.readonly och drive.metadata.readonly.
+// Drive-anslutningen: Googles inloggning (Google Identity Services), två läsande anrop (Sheets och Drive),
+// en mappväljare (Google Picker) och uppladdning av nya filer. Appen läser som förut och skapar dessutom
+// nya filer i mappar som ägaren har valt: behörigheterna är spreadsheets.readonly, drive.metadata.readonly
+// och drive.file. Appen ändrar eller raderar aldrig något i Drive.
 // Åtkomsttoken sparas bara i sessionStorage (nyckeln zb.google) och används tills den går ut. Ingen
 // refresh-token, och token hamnar aldrig i localStorage, databasen eller loggar.
 // Vyerna får en instans som ctx.google (se app.js).
 
 export const GOOGLE_SCOPES =
-  'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly';
+  'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly '
+  + 'https://www.googleapis.com/auth/drive.file';
 
 const GIS_URL = 'https://accounts.google.com/gsi/client';
+const PICKER_SCRIPT_URL = 'https://apis.google.com/js/api.js';
+const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
 const SHEETS_URL = 'https://sheets.googleapis.com/v4/spreadsheets';
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 const STORAGE_KEY = 'zb.google';
@@ -25,6 +30,10 @@ const MESSAGES = {
   not_found: 'Arket eller mappen hittades inte. Kontrollera länkarna i Inställningar.',
   missing_tab: 'Fliken Kostnader finns inte i arket.',
   unreachable: 'Det gick inte att nå Google Drive.',
+  folder_missing: 'Mappen hittades inte i Drive. Välj mappen igen i Inställningar.',
+  drive_full: 'Din Google Drive är full.',
+  no_api_key: 'Lägg in API-nyckeln först.',
+  too_large: 'Säkerhetskopian är för stor för att sparas i Drive. Ladda ned den i stället.',
 };
 
 /** Fel från Drive-anslutningen. code är en av nycklarna i MESSAGES, message en svensk mening att visa. */
@@ -53,17 +62,47 @@ function loadGisScript() {
   });
 }
 
+/** Laddar Googles skript (api.js) och därefter mappväljaren; svarar med window.google.picker. */
+function loadPickerScript() {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = PICKER_SCRIPT_URL;
+    script.async = true;
+    script.onload = () => {
+      if (!window.gapi?.load) {
+        reject(new Error('Googles skript saknar gapi.load'));
+        return;
+      }
+      window.gapi.load('picker', {
+        callback: () => (window.google?.picker
+          ? resolve(window.google.picker)
+          : reject(new Error('Googles mappväljare saknas'))),
+        onerror: () => reject(new Error('Googles mappväljare gick inte att ladda')),
+      });
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('Googles skript gick inte att ladda'));
+    };
+    document.head.append(script);
+  });
+}
+
 /**
  * @param {{ clientId: string, storage?: Storage, fetch?: typeof fetch, now?: () => number,
- *   loadGis?: () => Promise<any> }} options
- * now svarar i millisekunder. loadGis svarar med Googles skriptobjekt (window.google); testerna byter ut det.
+ *   loadGis?: () => Promise<any>, loadPicker?: () => Promise<any> }} options
+ * now svarar i millisekunder. loadGis svarar med Googles skriptobjekt (window.google) och loadPicker med
+ * window.google.picker; testerna byter ut dem.
  * Token sparas som { accessToken, expiresAt }, där expiresAt är millisekunder som now().
  */
 export function createGoogle({
   clientId, storage = globalThis.sessionStorage, fetch = globalThis.fetch, now = Date.now, loadGis = loadGisScript,
+  loadPicker = loadPickerScript,
 }) {
   let gis = null; // det laddade skriptet
   let loading = null; // pågående laddning
+  let picker = null; // det laddade Picker-skriptet
+  let pickerLoading = null;
 
   // ---- Token ----
 
@@ -240,5 +279,108 @@ export function createGoogle({
     return files;
   }
 
-  return { isConfigured, isConnected, preload, connect, disconnect, readSheet, listFolderTree };
+  // ---- Skapa filer och välja mapp ----
+
+  /** Mappar fel från uppladdningen till GoogleError. Se tabellen i planen. */
+  function uploadError(status, body) {
+    if (status === 401) {
+      storage.removeItem(STORAGE_KEY);
+      return new GoogleError('expired');
+    }
+    if (status === 403) {
+      const reason = String(body?.error?.errors?.[0]?.reason ?? '');
+      if (reason === 'storageQuotaExceeded') return new GoogleError('drive_full');
+      if (/ratelimit/i.test(reason)) return new GoogleError('unreachable');
+      storage.removeItem(STORAGE_KEY);
+      return new GoogleError('expired');
+    }
+    if (status === 404) return new GoogleError('folder_missing');
+    console.error('Google svarade med fel vid uppladdning', status);
+    return new GoogleError('unreachable');
+  }
+
+  /**
+   * Skapar en ny fil i mappen och svarar med { id }. Ändrar aldrig befintliga filer.
+   * Kroppen byggs som Blob av delarna, så att binära bytes (PDF) inte förvanskas.
+   */
+  async function createFile(folderId, { name, mimeType, bytes }) {
+    const token = validToken();
+    if (!token) throw new GoogleError('not_connected');
+    const boundary = `zb-${Math.random().toString(36).slice(2)}${now().toString(36)}`;
+    const metadata = JSON.stringify({ name, mimeType, parents: [folderId] });
+    const body = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
+      `--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
+      bytes,
+      `\r\n--${boundary}--`,
+    ]);
+    let response;
+    try {
+      response = await fetch(UPLOAD_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token.accessToken}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body,
+      });
+    } catch (err) {
+      console.error('Google gick inte att nå', err);
+      throw new GoogleError('unreachable');
+    }
+    const result = await response.json().catch(() => null);
+    if (response.ok && typeof result?.id === 'string') return { id: result.id };
+    throw uploadError(response.status, result);
+  }
+
+  /** Laddar Picker-skriptet en gång. Misslyckas laddningen görs ett nytt försök nästa gång. */
+  function loadPickerOnce() {
+    pickerLoading ??= Promise.resolve().then(loadPicker).then(
+      (loaded) => {
+        picker = loaded;
+        return loaded;
+      },
+      (err) => {
+        pickerLoading = null;
+        console.error('Googles mappväljare gick inte att ladda', err);
+        throw new GoogleError('unreachable');
+      },
+    );
+    return pickerLoading;
+  }
+
+  function showPicker(loaded, accessToken, apiKey) {
+    return new Promise((resolve) => {
+      const view = new loaded.DocsView(loaded.ViewId.FOLDERS)
+        .setSelectFolderEnabled(true)
+        .setIncludeFolders(true)
+        .setMimeTypes(FOLDER_TYPE);
+      new loaded.PickerBuilder()
+        .addView(view)
+        .setOAuthToken(accessToken)
+        .setDeveloperKey(apiKey)
+        .setAppId(String(clientId).split('-')[0])
+        .setLocale('sv')
+        .setCallback((data) => {
+          if (data?.action === loaded.Action.PICKED && data.docs?.[0]) {
+            resolve({ id: data.docs[0].id, name: data.docs[0].name });
+          } else if (data?.action === loaded.Action.CANCEL) {
+            resolve(null);
+          }
+        })
+        .build()
+        .setVisible(true);
+    });
+  }
+
+  /**
+   * Låter ägaren välja en mapp i Drive. Ska anropas från ett klick: är skriptet redan laddat byggs
+   * väljaren direkt, annars efter laddningen. Svarar { id, name } eller null om ägaren avbröt.
+   */
+  function pickFolder(apiKey) {
+    if (!apiKey) return Promise.reject(new GoogleError('no_api_key'));
+    const token = validToken();
+    if (!token) return Promise.reject(new GoogleError('not_connected'));
+    if (picker) return showPicker(picker, token.accessToken, apiKey);
+    return loadPickerOnce().then((loaded) => showPicker(loaded, token.accessToken, apiKey));
+  }
+
+  return { isConfigured, isConnected, preload, connect, disconnect, readSheet, listFolderTree, createFile, pickFolder };
 }

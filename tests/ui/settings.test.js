@@ -450,7 +450,8 @@ const SHEET_IN_FOLDER = 'Det här är en länk till ett kalkylark, inte en mapp.
 const DENIED = 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.';
 const POPUP = 'Google-fönstret stängdes eller blockerades. Försök igen.';
 const GUIDE = 'https://github.com/ZebastianOlsson/Zbstn/blob/main/docs/google-drive.md';
-const SCOPES = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly';
+const SCOPES = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly '
+  + 'https://www.googleapis.com/auth/drive.file';
 
 const storedGoogle = (page) => page.evaluate(() => sessionStorage.getItem('zb.google'));
 const googleReads = (app) => app.google.requests.filter((r) => /googleapis\.com$/.test(r.host) && r.host !== 'oauth2.googleapis.com');
