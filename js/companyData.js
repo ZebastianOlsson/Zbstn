@@ -3,6 +3,7 @@
 import { parseBalanceSheet, parseTaxSheet } from './core/companyMoney.js';
 import { parseCalendarSheet } from './core/companyCalendar.js';
 import { parseGoalsSheet } from './core/forecast.js';
+import { parseAssignmentsSheet } from './core/assignments.js';
 import { driveIds } from './expenseData.js';
 import { GoogleError } from './google.js';
 
@@ -10,6 +11,7 @@ export const BALANCE_TAB = 'Saldo';
 export const TAX_TAB = 'Skatt';
 export const CALENDAR_TAB = 'Bolagskalender';
 export const GOALS_TAB = 'Mål';
+export const ASSIGNMENTS_TAB = 'Uppdrag';
 
 // Gemensam kontroll av inställningar och anslutning. Bara kalkylarket behövs, inte kvittomappen.
 // Ger ett läge att returnera, eller { sheetId } när det är fritt fram.
@@ -83,5 +85,16 @@ export async function loadGoals(api, google) {
   if (read.state) return read.state;
   const parsed = parseGoalsSheet(read.values[0]);
   if (parsed.missingHeaders.length > 0) return missingHeadersState(GOALS_TAB, parsed);
+  return { status: 'ok', rows: parsed.rows, problems: parsed.problems };
+}
+
+/** Läser Uppdrag. Samma lägen som loadCalendar, där ok är { status: 'ok', rows, problems }. */
+export async function loadAssignments(api, google) {
+  const ready = await prepare(api, google);
+  if (ready.state) return ready.state;
+  const read = await readTabs(google, ready.sheetId, [ASSIGNMENTS_TAB]);
+  if (read.state) return read.state;
+  const parsed = parseAssignmentsSheet(read.values[0]);
+  if (parsed.missingHeaders.length > 0) return missingHeadersState(ASSIGNMENTS_TAB, parsed);
   return { status: 'ok', rows: parsed.rows, problems: parsed.problems };
 }
