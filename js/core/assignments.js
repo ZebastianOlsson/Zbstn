@@ -16,7 +16,14 @@ const MSG = {
 
 const text = (cell) => (typeof cell === 'string' ? cell.trim() : '');
 const isBlank = (cell) => cell === undefined || cell === null || (typeof cell === 'string' && cell.trim() === '');
-const nameKey = (name) => String(name).trim().normalize('NFC').toLowerCase();
+const nameKey = (name) => String(name).normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase();
+
+// Ett årtal som 2027 lagras som serienummer och blir ett datum år 1905: tal före år 2000 räknas som fel.
+const MIN_DATE = '2000-01-01';
+const parseAssignmentDate = (cell) => {
+  const date = parseSheetDate(cell);
+  return typeof cell === 'number' && date !== null && date < MIN_DATE ? null : date;
+};
 
 // Tal eller text med bara siffror, 0-365. Tomt ger standardvärdet, allt annat null.
 function parseRemindDays(cell) {
@@ -37,9 +44,9 @@ export function parseAssignmentsSheet(values) {
     if (customer === '') { fail(MSG.customer); continue; }
     const startCell = line.cell('Start');
     const endCell = line.cell('Slut');
-    const start = isBlank(startCell) ? null : parseSheetDate(startCell);
+    const start = isBlank(startCell) ? null : parseAssignmentDate(startCell);
     if (!isBlank(startCell) && start === null) { fail(MSG.start); continue; }
-    const end = isBlank(endCell) ? null : parseSheetDate(endCell);
+    const end = isBlank(endCell) ? null : parseAssignmentDate(endCell);
     if (!isBlank(endCell) && end === null) { fail(MSG.end); continue; }
     if (start !== null && end !== null && start > end) { fail(MSG.order); continue; }
     const remindDays = parseRemindDays(line.cell('Påminn dagar innan'));
@@ -76,7 +83,7 @@ export function assignmentOverview(rows, entries, today) {
   for (const r of rows) {
     if (r.end !== null && r.end < today) { endedCount += 1; continue; }
     const key = nameKey(r.customer);
-    const last = r.end !== null && r.end < today ? r.end : today;
+    const last = r.end === null || r.end > today ? today : r.end;
     const minutes = (byName.get(key) ?? [])
       .filter((e) => (r.start === null || e.date >= r.start) && e.date <= last)
       .reduce((sum, e) => sum + e.minutes, 0);

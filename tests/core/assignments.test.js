@@ -109,3 +109,28 @@ test('två ending sorteras på slut, lika slut behåller radordningen', () => {
   const out = assignmentOverview(rows, [], TODAY);
   assert.deepEqual(out.items.map((i) => i.customer), ['C', 'A', 'B']);
 });
+
+test('ett årtal i Start eller Slut är inte ett datum, ett riktigt serienummer går bra', () => {
+  const slut = one(['Kund AB', '', '', 2027]);
+  assert.deepEqual(slut.rows, []);
+  assert.deepEqual(slut.problems, [{ row: 2, message: 'Slut är inte ett datum.' }]);
+  const start = one(['Kund AB', '', 2027, '']);
+  assert.deepEqual(start.rows, []);
+  assert.deepEqual(start.problems, [{ row: 2, message: 'Start är inte ett datum.' }]);
+  const serial = 46_400; // 2027-02-xx
+  const ok = one(['Kund AB', '', '', serial]);
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.rows[0].end, serialDateToIso(serial));
+  assert.ok(ok.rows[0].end.startsWith('2027-'));
+});
+
+test('kundnamn med hårt mellanslag eller flera mellanslag matchar tidposterna', () => {
+  const { rows } = one(['Kund AB', '', '', '']);
+  const entries = [
+    { customerName: 'Kund AB', date: '2026-12-01', minutes: 60 },
+    { customerName: 'kund   ab', date: '2026-12-02', minutes: 30 },
+  ];
+  const item = assignmentOverview(rows, entries, TODAY).items[0];
+  assert.equal(item.minutes, 90);
+  assert.equal(item.hasCustomer, true);
+});
