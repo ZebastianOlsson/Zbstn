@@ -13,7 +13,7 @@ export const BACKUP_DONE_EVENT = 'zb:backup-done';
 
 const PRICE_ERROR = 'Skriv timpriset i kronor, t.ex. 1 000.';
 // Stabil sortering för sidhämtningen; company_settings saknar id.
-const ORDER = { company_settings: 'owner_id' };
+const ORDER = { company_settings: 'owner_id', invoice_drive_files: 'invoice_id' };
 const NO_BACKUP = 'Ingen kopia ännu.';
 
 const NUMBER_ERROR = 'Fakturanumret måste vara 1 eller högre.';

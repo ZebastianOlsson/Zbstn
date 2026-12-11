@@ -4,7 +4,7 @@ import { BACKUP_TABLES, buildBackup, backupFileName, backupDue, localDateOf } fr
 
 test('BACKUP_TABLES', () => {
   assert.deepEqual(BACKUP_TABLES, ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries',
-    'invoices', 'invoice_lines', 'invoice_specification']);
+    'invoices', 'invoice_lines', 'invoice_specification', 'invoice_drive_files']);
 });
 
 test('buildBackup', () => {
