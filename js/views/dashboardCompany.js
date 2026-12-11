@@ -1,11 +1,12 @@
 // Översikt: avsnittet Pengar i bolaget. Saldot och skatterna läses från flikarna Saldo och Skatt i Drive (companyData.js)
 // och räknas i core/companyMoney.js. Avsnittet ritas bara när Kostnader gick att läsa, med samma rader.
-// Kommande datum läses från fliken Bolagskalender (core/companyCalendar.js) och beror inte på kostnaderna.
+// Prognos och mål läser fliken Mål och räknar i core/forecast.js. Kommande datum läses från fliken Bolagskalender (core/companyCalendar.js) och beror inte på kostnaderna.
 import { h } from '../ui.js';
-import { formatKronor } from '../core/format.js';
+import { formatKronor, formatHours } from '../core/format.js';
 import { companyMoney } from '../core/companyMoney.js';
 import { upcoming, daysText } from '../core/companyCalendar.js';
-import { loadMoneyTabs, loadCalendar, BALANCE_TAB, TAX_TAB, CALENDAR_TAB } from '../companyData.js';
+import { yearForecast, occupancy, goalForYear } from '../core/forecast.js';
+import { loadMoneyTabs, loadCalendar, loadGoals, BALANCE_TAB, TAX_TAB, CALENDAR_TAB, GOALS_TAB } from '../companyData.js';
 import { driveState } from './driveState.js';
 
 const TITLE_ID = 'zb-dash-pengar-i-bolaget';
@@ -168,4 +169,104 @@ export async function calendarSection(holder, ctx) {
   holder.replaceChildren(h('h2', { class: 'zb-h3', id: CAL_TITLE_ID }, 'Kommande datum'),
     h('div', { class: 'zb-card zb-dash__moneycard' }, body));
   holder.dataset.calendar = result.status;
+}
+
+const FC_TITLE_ID = 'zb-dash-prognos-och-mal';
+const FC_NOTE = 'Prognos som bygger på din tid och dina fakturor hittills. Stäm av med Eva om preliminärskatten behöver ändras.';
+const GOALS_MISSING_TAB = 'Skapa fliken Mål i kalkylarket med rubrikerna År, Intäktsmål och Timmar per vecka för att sätta mål.';
+const forecastGeneration = new WeakMap(); // en äldre läsning får inte skriva över en nyare i samma hållare
+
+const amountRow = (label, value, sub = null, negative = false) => h('li', { class: 'zb-dash__moneyrow' },
+  h('span', { class: 'zb-dash__moneylabel' }, label),
+  h('span', { class: `zb-dash__moneyamount${negative ? ' zb-dash__value--negative' : ''}` }, value),
+  sub === null ? null : h('span', { class: 'zb-small zb-dash__sub zb-dash__moneysub' }, sub));
+
+function restSub(rest) {
+  if (rest.reason === 'no_rate') return 'Ingen tid med pris i år, så resten av året räknas inte.';
+  if (rest.reason === 'no_hours') return 'Ingen tid de senaste 4 veckorna och inget mål för timmar per vecka, så resten av året räknas inte.';
+  return `${rest.days} arbetsdagar × ${formatHours(rest.minutesPerDay)}`
+    + (rest.hoursFrom === 'recent' ? ' (snitt de senaste 4 veckorna)' : '')
+    + ` × ${formatKronor(rest.rateOre)} per timme`;
+}
+
+function drawForecast(ctx, goal) {
+  const { entries, invoices, expenseRows, today } = ctx;
+  const f = yearForecast({ entries, invoices, expenseRows, goal, today });
+  const o = occupancy({ entries, today, goal });
+  const taxSubText = '20,6 % av resultatet.' + (f.prelimYearOre === null ? ''
+    : ` Debiterad preliminärskatt för året ${formatKronor(f.prelimYearOre)}, skillnad ${formatKronor(f.prelimDiffOre)}.`);
+  const occupancyRow = o.start === null
+    ? h('li', { class: 'zb-dash__moneyrow' }, h('span', { class: 'zb-dash__moneylabel' }, 'Ingen tid i år ännu.'))
+    : amountRow('Beläggning i år', o.percent === null ? '' : `${o.percent} %`,
+      `${formatHours(o.workedMinutes)} av ${formatHours(o.possibleMinutes)} möjliga sedan ${o.start}, 8 h per arbetsdag`);
+  return [
+    h('p', { class: 'zb-dash__moneytotal' },
+      h('span', { class: 'zb-body zb-dash__moneytotallabel' }, 'Intäkter i år, prognos'),
+      h('span', { class: 'zb-dash__value' }, formatKronor(f.revenueOre))),
+    f.goalRevenueOre === null ? null : h('p', { class: 'zb-body' }, `Mål ${formatKronor(f.goalRevenueOre)}, ${f.goalPercent} %`),
+    h('ul', { class: 'zb-dash__moneyrows' }, [
+      amountRow('Fakturerat', formatKronor(f.invoicedOre)),
+      amountRow('Tid som inte är fakturerad', formatKronor(f.notInvoicedOre)),
+      amountRow('Resten av året', formatKronor(f.rest.ore), restSub(f.rest)),
+      amountRow('Kostnader i år', formatKronor(-f.costOre)),
+      amountRow('Resultat, prognos', formatKronor(f.resultOre), null, f.resultOre < 0),
+      amountRow('Bolagsskatt, prognos', formatKronor(f.taxOre), taxSubText),
+      occupancyRow,
+      amountRow('Snitt de senaste 4 veckorna',
+        `${formatHours(o.recentWeekMinutes)} per vecka${o.goalWeekMinutes ? `, mål ${formatHours(o.goalWeekMinutes)}` : ''}`),
+    ]),
+  ];
+}
+
+/**
+ * Läser fliken Mål och ritar Prognos och mål i holder. Sätter holder.dataset.forecast till 'loading' eller 'ok' och
+ * holder.dataset.goals till målläget (ok, missing_tab, missing_headers, error, not_connected, ... eller failed).
+ * Prognosen ritas i alla lägen; bara läget ok ger ett mål. ctx = { entries, invoices, expenseRows, today, api, google }
+ */
+export async function forecastSection(holder, ctx) {
+  const { api, google, today } = ctx;
+  const year = Number(today.slice(0, 4));
+  const mine = (forecastGeneration.get(holder) ?? 0) + 1;
+  forecastGeneration.set(holder, mine);
+  const title = () => h('h2', { class: 'zb-h3', id: FC_TITLE_ID }, `Prognos och mål ${year}`);
+  holder.hidden = false;
+  holder.dataset.forecast = 'loading';
+  delete holder.dataset.goals;
+  holder.replaceChildren(title(), h('p', { class: 'zb-body zb-dash__loading', role: 'status' }, 'Läser mål från Drive…'));
+  let result;
+  try {
+    result = await loadGoals(api, google);
+  } catch (err) {
+    console.error('Målen gick inte att läsa', err);
+    result = { status: 'failed' };
+  }
+  if (mine !== forecastGeneration.get(holder) || !holder.isConnected) return;
+  const goal = result.status === 'ok' ? goalForYear(result.rows, year) : null;
+  let body;
+  try {
+    body = drawForecast(ctx, goal);
+  } catch (err) {
+    console.error('Prognosen gick inte att visa', err);
+    holder.hidden = true;
+    holder.replaceChildren();
+    holder.dataset.forecast = 'failed';
+    return;
+  }
+  if (result.status === 'missing_tab') {
+    body.push(h('p', { class: 'zb-body' }, GOALS_MISSING_TAB));
+  } else if (result.status === 'ok') {
+    if (goal === null) body.push(h('p', { class: 'zb-body' }, `Lägg till en rad för ${year} i fliken Mål för att sätta mål.`));
+    if (result.problems.length > 0) {
+      body.push(h('ul', { class: 'zb-small zb-dash__moneyproblems' },
+        result.problems.map((p) => h('li', {}, `Rad ${p.row} i fliken ${GOALS_TAB}: ${p.message}`))));
+    }
+  } else {
+    body.push(driveState(result, {
+      google, reload: () => forecastSection(holder, ctx), connectText: 'Anslut Drive för att se dina mål.', tab: GOALS_TAB, alert: false,
+    }));
+  }
+  body.push(h('p', { class: 'zb-small zb-dash__sub' }, FC_NOTE));
+  holder.replaceChildren(title(), h('div', { class: 'zb-card zb-dash__moneycard' }, body));
+  holder.dataset.goals = result.status;
+  holder.dataset.forecast = 'ok';
 }

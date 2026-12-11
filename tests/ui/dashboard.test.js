@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.js';
 import { FAKE_GOOGLE_TOKEN } from './google.js';
-import { formatKronor } from '../../js/core/format.js';
+import { formatKronor, formatHours } from '../../js/core/format.js';
 import { parseExpenseSheet, checkExpenses } from '../../js/core/expenses.js';
 import { companyMoney, parseBalanceSheet, parseTaxSheet } from '../../js/core/companyMoney.js';
+import { parseGoalsSheet, goalForYear, yearForecast, occupancy } from '../../js/core/forecast.js';
+import { toDashEntry } from '../../js/dashboardData.js';
 
 // Torsdag i vecka 49. Förra veckan är 2026-11-23–29.
 const NOW = '2026-12-03T10:00:00Z';
@@ -841,11 +843,13 @@ const TAX_OK = [TAX_HEADER, [serial('2026-06-12'), 100, 'Preliminärskatt', 2026
 const MISSING_TAB = { status: 400, json: { error: { message: 'Unable to parse range: Skatt!A1:Z' } } };
 /** Svarar per flik: Saldo, Skatt och Dagbok för sig, och kostnaderna på alla andra. En flik som är null saknas i arket. */
 const CALENDAR_HEADER = ['Datum', 'Vad', 'Klar', 'Länk', 'Anteckning'];
-const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK, kalender = [CALENDAR_HEADER] } = {}) => (req) => {
+const GOALS_HEADER = ['År', 'Intäktsmål', 'Timmar per vecka', 'Lediga dagar kvar', 'Preliminärskatt per månad', 'Anteckning'];
+const GOALS_OK = [GOALS_HEADER, [2026, '1 200 000 kr', '37,5', 5, 3000, 'Påhittad anteckning']];
+const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK, kalender = [CALENDAR_HEADER], mal = GOALS_OK } = {}) => (req) => {
   const url = decodeURIComponent(req.url);
-  const tab = ['Saldo', 'Skatt', 'Dagbok', 'Bolagskalender'].find((name) => url.includes(`'${name}'`));
+  const tab = ['Saldo', 'Skatt', 'Dagbok', 'Bolagskalender', 'Mål'].find((name) => url.includes(`'${name}'`));
   if (tab === undefined) return { json: { values: COSTS } };
-  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER], Bolagskalender: kalender }[tab];
+  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER], Bolagskalender: kalender, Mål: mal }[tab];
   return values === null ? MISSING_TAB : { json: { values } };
 };
 const moneyDone = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__money[data-money="${state}"]`).waitFor();
@@ -1106,5 +1110,130 @@ test('Kommande datum: Anslut Drive i kostnadsrutan visar kalendern', async (t) =
   await app.page.locator('.zb-dash__drive').first().getByRole('button', { name: 'Anslut Drive' }).click();
   await calendarDone(app.page);
   assert.equal(await app.page.locator('.zb-dash__calendar li').count(), 3);
+  assert.deepEqual(app.errors, []);
+});
+
+// ---- Prognos och mål (Drive: fliken Mål) ----
+
+const forecastDone = (page, goals = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__forecast[data-forecast="ok"][data-goals="${goals}"]`).waitFor();
+const forecastText = async (page) => text(await page.locator('.zb-dash__forecast').innerText());
+/** ENTRIES som sidan ser dem (DashEntry), för att räkna förväntat värde i kärnan. */
+const dashEntries = (entries = ENTRIES) => entries.map((e) => {
+  const p = PROJECTS.find((x) => x.id === e.project_id);
+  const c = CUSTOMERS.find((x) => x.id === p.customer_id);
+  const inv = INVOICES.find((i) => i.id === e.invoice_id);
+  return toDashEntry({ ...e, projects: { customer_id: p.customer_id, hourly_rate_ore: p.hourly_rate_ore, customers: { name: c.name, hourly_rate_ore: c.hourly_rate_ore } }, invoices: inv ? { status: inv.status } : null });
+});
+function expectedForecast({ mal = GOALS_OK, entries = ENTRIES, invoices = INVOICES } = {}) {
+  const goal = goalForYear(parseGoalsSheet(mal).rows, 2026);
+  const { rows: expenseRows } = checkExpenses(parseExpenseSheet(COSTS).rows, [], '2026-12-03');
+  const input = { entries: dashEntries(entries), invoices, expenseRows, goal, today: '2026-12-03' };
+  return { f: yearForecast(input), o: occupancy(input), goal };
+}
+
+test('Prognos och mål: belopp ur kärnan, mål, preliminärskatt, beläggning och plats på sidan', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets() });
+  const { page } = app;
+  await forecastDone(page);
+  const { f, o } = expectedForecast();
+  assert.ok(f.goalPercent !== null && f.prelimDiffOre !== null && f.rest.reason === 'ok' && f.rest.ore > 0);
+  const parts = [
+    'Prognos och mål 2026', `Intäkter i år, prognos ${kr(f.revenueOre)}`, `Mål ${kr(f.goalRevenueOre)}, ${f.goalPercent} %`,
+    `Fakturerat ${kr(f.invoicedOre)}`, `Tid som inte är fakturerad ${kr(f.notInvoicedOre)}`, `Resten av året ${kr(f.rest.ore)}`,
+    `${f.rest.days} arbetsdagar × ${formatHours(f.rest.minutesPerDay)} × ${kr(f.rest.rateOre)} per timme`,
+    `Kostnader i år ${kr(-f.costOre)}`, `Resultat, prognos ${kr(f.resultOre)}`, `Bolagsskatt, prognos ${kr(f.taxOre)}`,
+    `20,6 % av resultatet. Debiterad preliminärskatt för året ${kr(f.prelimYearOre)}, skillnad ${kr(f.prelimDiffOre)}.`,
+    `Beläggning i år ${o.percent} %`, `${formatHours(o.workedMinutes)} av ${formatHours(o.possibleMinutes)} möjliga sedan ${o.start}, 8 h per arbetsdag`,
+    `Snitt de senaste 4 veckorna ${formatHours(o.recentWeekMinutes)} per vecka, mål ${formatHours(o.goalWeekMinutes)}`,
+    'Prognos som bygger på din tid och dina fakturor hittills. Stäm av med Eva om preliminärskatten behöver ändras.',
+  ];
+  const shown = await forecastText(page);
+  let at = 0;
+  for (const part of parts) {
+    const found = shown.indexOf(part, at);
+    assert.ok(found >= 0, `${part} saknas i: ${shown}`);
+    at = found + part.length;
+  }
+  assert.equal(await page.getByRole('region', { name: 'Prognos och mål 2026' }).count(), 1);
+  assert.equal(await page.locator('.zb-dash__money + .zb-dash__forecast + .zb-dash__calendar').count(), 1);
+  assert.equal(await page.locator('.zb-dash__forecast .zb-dash__value').innerText().then(text), kr(f.revenueOre));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Prognos och mål: saknad flik Mål visar prognosen och raden om att skapa fliken, utan målrad', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ mal: null }) });
+  await forecastDone(app.page, 'missing_tab');
+  const shown = await forecastText(app.page);
+  const { f } = expectedForecast({ mal: [GOALS_HEADER] });
+  assert.ok(shown.includes('Skapa fliken Mål i kalkylarket med rubrikerna År, Intäktsmål och Timmar per vecka för att sätta mål.'));
+  assert.ok(shown.includes(`Intäkter i år, prognos ${kr(f.revenueOre)}`));
+  assert.ok(!shown.includes('Mål 1') && !/Mål [0-9]/.test(shown));
+  assert.ok(!shown.includes('Debiterad preliminärskatt'));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Prognos och mål: ingen rad för året ger raden om att lägga till året', async (t) => {
+  const mal = [GOALS_HEADER, [2025, 1000000, 35, '', '', '']];
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ mal }) });
+  await forecastDone(app.page);
+  const shown = await forecastText(app.page);
+  assert.ok(shown.includes('Lägg till en rad för 2026 i fliken Mål för att sätta mål.'));
+  assert.ok(shown.includes(`Intäkter i år, prognos ${kr(expectedForecast({ mal }).f.revenueOre)}`));
+  assert.ok(!/Mål [0-9]/.test(shown));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Prognos och mål: saknad rubrik År visar prognosen och rutan om rubriken', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ mal: [['Intäktsmål']] }) });
+  await forecastDone(app.page, 'missing_headers');
+  const shown = await forecastText(app.page);
+  assert.ok(shown.includes('Fliken Mål saknar rubrikerna: År. Rubrikerna ska stå på första raden.'));
+  assert.ok(shown.includes('Intäkter i år, prognos'));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Prognos och mål: utan läsbar flik Kostnader är avsnittet dolt', async (t) => {
+  const app = await open(t, {
+    drive: 'connected',
+    sheets: (req) => (decodeURIComponent(req.url).includes("'Mål'") ? { json: { values: GOALS_OK } } : { status: 500, json: {} }),
+  });
+  await costsReady(app.page, 'error');
+  assert.equal(await app.page.locator('.zb-dash__forecast[hidden]').count(), 1);
+  assert.equal(await app.page.getByText('Prognos och mål').count(), 0);
+  const missing = await open(t, { drive: 'connected', sheets: (req) => (decodeURIComponent(req.url).includes("'Kostnader'") ? MISSING_TAB : moneySheets()(req)) });
+  await missing.page.locator('.zb-dash[data-state="ready"]:not([data-costs="loading"])').waitFor();
+  assert.notEqual(await missing.page.locator('.zb-dash').getAttribute('data-costs'), 'ok');
+  assert.equal(await missing.page.locator('.zb-dash__forecast:not([hidden])').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test('Prognos och mål: en rad med fel i Mål listas med radnummer', async (t) => {
+  const mal = [GOALS_HEADER, [2026, 1000000, 90, '', '', '']];
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ mal }) });
+  await forecastDone(app.page);
+  const items = await app.page.locator('.zb-dash__forecast .zb-dash__moneyproblems li').allInnerTexts();
+  assert.deepEqual(items.map(text), ['Rad 2 i fliken Mål: Timmar per vecka ska vara ett tal större än 0 och högst 80.']);
+  assert.deepEqual(app.errors, []);
+});
+
+test('Prognos och mål: ett negativt resultat får samma färg som Fritt att använda när det är negativt', async (t) => {
+  const low = [BALANCE_HEADER, [serial('2026-12-01'), 100]];
+  const app = await open(t, { drive: 'connected', entries: [], invoices: [], sheets: moneySheets({ saldo: low, mal: [GOALS_HEADER] }) });
+  await forecastDone(app.page);
+  const { f } = expectedForecast({ mal: [GOALS_HEADER], entries: [], invoices: [] });
+  assert.ok(f.resultOre < 0);
+  const negative = app.page.locator('.zb-dash__forecast .zb-dash__value--negative');
+  assert.equal(await negative.count(), 1);
+  assert.equal(text(await negative.innerText()), kr(f.resultOre));
+  const same = await app.page.evaluate(() => {
+    const style = (el) => { const c = getComputedStyle(el); return [c.color, c.backgroundColor]; };
+    const probe = document.createElement('p'); // som Fritt att använda när det är negativt
+    probe.className = 'zb-dash__value zb-dash__value--negative';
+    document.body.append(probe);
+    const expected = style(probe);
+    probe.remove();
+    return [style(document.querySelector('.zb-dash__forecast .zb-dash__value--negative')), expected];
+  });
+  assert.deepEqual(same[0], same[1]);
   assert.deepEqual(app.errors, []);
 });

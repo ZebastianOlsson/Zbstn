@@ -132,6 +132,25 @@ Exempel:
 | 2026-12-23 | Deklarera moms | | https://example.com/moms | Påhittad anteckning |
 | 2026-11-20 | Möte med redovisningskonsulten | x | | |
 
+## Fliken Mål
+
+Översikt visar **Prognos och mål** för innevarande år, och använder fliken **Mål** i samma kalkylark för dina mål. Appen skriver aldrig i arket. Rubrikerna står på första raden. Bara **År** krävs, och övriga kolumner får saknas: då räknas värdet som inte ifyllt. Raden för innevarande år används (finns flera rader för samma år gäller den sista).
+
+| Rubrik | Krävs | Innehåll |
+| --- | --- | --- |
+| År | ja | fyra siffror |
+| Intäktsmål | nej | kronor exkl. moms för hela året, större än 0 |
+| Timmar per vecka | nej | timmar du vill arbeta per vecka, större än 0 och högst 80, till exempel 35 eller 37,5 |
+| Lediga dagar kvar | nej | arbetsdagar du tänker vara ledig resten av året (semester), heltal 0–260 |
+| Preliminärskatt per månad | nej | den debiterade preliminärskatten per månad i kronor, 0 eller mer |
+| Anteckning | nej | fri text, visas inte |
+
+Exempel (påhittade värden):
+
+| År | Intäktsmål | Timmar per vecka | Lediga dagar kvar | Preliminärskatt per månad | Anteckning |
+| --- | --- | --- | --- | --- | --- |
+| 2026 | 1 200 000 kr | 37,5 | 5 | 3 000 | Påhittad anteckning |
+
 ## Utländska köp i fliken Kostnader
 
 Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25, och appen räknar den omvända momsen själv. Kolumnen är bara för **tjänster**, till exempel licenser och prenumerationer. Varor som köps från utlandet hanteras inte, så stäm av dem med din redovisningskonsult.

@@ -11,7 +11,7 @@ import { loadExpenses } from '../expenseData.js';
 import { loadDiary } from '../diaryData.js';
 import { barChart } from './charts.js';
 import { driveState } from './driveState.js';
-import { moneySection, calendarSection } from './dashboardCompany.js';
+import { moneySection, calendarSection, forecastSection } from './dashboardCompany.js';
 
 const NO_TIME = 'Ingen tid registrerad än.';
 const BILLED = { key: 'billed', label: 'Fakturerad', cssVar: '--zb-chart-billed' };
@@ -57,7 +57,7 @@ export async function render(el, { api, google, today }) {
     if (!root.isConnected) return;
     const holders = draw(root, data, today);
     root.dataset.state = 'ready';
-    readCosts(holders, data.invoices); // Översikt väntar inte på Google
+    readCosts(holders, data.invoices, data.entries); // Översikt väntar inte på Google
     readDiary();
     calendarSection(holders.calendar, { today, api, google });
   }
@@ -93,11 +93,14 @@ export async function render(el, { api, google, today }) {
    * Kostnaderna från Drive, i raden under korten och i diagrammet. Utan dem visas aldrig ett resultat, utan en
    * ruta som säger vad som saknas (driveState).
    */
-  async function readCosts(holders, invoices) {
-    const { costs, chart, money } = holders;
-    money.hidden = true;
-    money.replaceChildren();
-    delete money.dataset.money;
+  async function readCosts(holders, invoices, entries) {
+    const { costs, chart, money, forecast } = holders;
+    for (const [holder, key] of [[money, 'money'], [forecast, 'forecast']]) {
+      holder.hidden = true;
+      holder.replaceChildren();
+      delete holder.dataset[key];
+      delete holder.dataset.goals;
+    }
     root.dataset.costs = 'loading';
     costs.replaceChildren(h('p', { class: 'zb-body zb-dash__loading', role: 'status' }, READING));
     chart.replaceChildren(h('p', { class: 'zb-body zb-dash__loading' }, READING));
@@ -113,6 +116,7 @@ export async function render(el, { api, google, today }) {
       try {
         drawCosts(holders, invoices, result.rows, today);
         moneySection(money, { invoices, expenseRows: result.rows, today, api, google }); // ritar själv, väntas inte på
+        forecastSection(forecast, { entries, invoices, expenseRows: result.rows, today, api, google }); // likadant
       } catch (err) {
         console.error('Kostnaderna gick inte att visa', err);
         result = { status: 'failed' };
@@ -120,7 +124,7 @@ export async function render(el, { api, google, today }) {
     }
     if (result.status !== 'ok') {
       const box = (alert) => h('div', { class: 'zb-card zb-dash__drive' }, driveState(result, {
-        google, reload: () => { readDiary(); calendarSection(holders.calendar, { today, api, google }); return readCosts(holders, invoices); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
+        google, reload: () => { readDiary(); calendarSection(holders.calendar, { today, api, google }); return readCosts(holders, invoices, entries); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
       }));
       costs.replaceChildren(box(true));
       chart.replaceChildren(box(false)); // samma läge en gång till, utan att läsas upp igen
@@ -223,6 +227,7 @@ function draw(root, { entries, invoices }, today) {
     costs: h('div', { class: 'zb-dash__costs', role: 'region', 'aria-label': 'Kostnader och resultat' }),
     chart: h('div', { class: 'zb-dash__resultchart' }),
     money: h('section', { class: 'zb-dash__section zb-dash__money', 'aria-labelledby': 'zb-dash-pengar-i-bolaget', hidden: true }),
+    forecast: h('section', { class: 'zb-dash__section zb-dash__forecast', 'aria-labelledby': 'zb-dash-prognos-och-mal', hidden: true }),
     calendar: h('section', { class: 'zb-dash__section zb-dash__calendar', 'aria-labelledby': 'zb-dash-kommande-datum', hidden: true }),
   };
 
@@ -231,6 +236,7 @@ function draw(root, { entries, invoices }, today) {
     cards,
     holders.costs,
     holders.money,
+    holders.forecast,
     holders.calendar,
     billingSection,
     section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
