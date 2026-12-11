@@ -68,3 +68,9 @@ test('daysText', () => {
   assert.equal(daysText(-1), 'igår');
   assert.equal(daysText(-4), '4 dagar sedan');
 });
+
+test('rad med bara Klar ifyllt hoppas över', () => {
+  const r = parseCalendarSheet([CALENDAR_HEADERS.concat(['Klar']), ['', '', 'FALSE'], ['', '', true], ['', 'Något', false]]);
+  assert.deepEqual(r.problems.map((p) => p.row), [4]);
+  assert.deepEqual(r.rows, []);
+});

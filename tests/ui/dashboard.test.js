@@ -1073,6 +1073,20 @@ test('Kommande datum: Öppna finns bara för https och öppnas i en ny flik med 
   assert.deepEqual(app.errors, []);
 });
 
+test('Kommande datum: rader med bara kryssrutor ger inga fel, och långa fellistor kortas', async (t) => {
+  const boxes = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: [CALENDAR_HEADER, ['2027-06-01', 'Långt fram', false, '', ''], ['', '', false], ['', '', 'FALSE'], ['', '', false]] }) });
+  await calendarDone(boxes.page);
+  assert.equal(await boxes.page.locator('.zb-dash__moneyproblems li').count(), 0);
+  const bad = Array.from({ length: 8 }, () => ['tisdag', 'Något', false, '', '']);
+  const many = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: [CALENDAR_HEADER, ...bad] }) });
+  await calendarDone(many.page);
+  const items = (await many.page.locator('.zb-dash__moneyproblems li').allInnerTexts()).map((s) => s.trim());
+  assert.equal(items.length, 6, items.join('|'));
+  assert.ok(items[0].startsWith('Rad 2 i fliken Bolagskalender: '), items[0]);
+  assert.equal(items[5], '… och 3 rader till med fel.');
+  for (const app of [boxes, many]) assert.deepEqual(app.errors, []);
+});
+
 test('Kommande datum: saknad flik, inga datum och radfel', async (t) => {
   const missing = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: null }) });
   await calendarDone(missing.page, 'missing_tab');

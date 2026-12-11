@@ -8,6 +8,7 @@ import { upcoming, daysText } from '../core/companyCalendar.js';
 import { yearForecast, occupancy, goalForYear } from '../core/forecast.js';
 import { loadMoneyTabs, loadCalendar, loadGoals, BALANCE_TAB, TAX_TAB, CALENDAR_TAB, GOALS_TAB } from '../companyData.js';
 import { driveState } from './driveState.js';
+import { problemList } from './problemList.js';
 
 const TITLE_ID = 'zb-dash-pengar-i-bolaget';
 const NOTE = 'Uppskattning. Lön, arbetsgivaravgifter och annat som inte finns i appen räknas inte. Stäm av med Eva.';
@@ -25,15 +26,10 @@ const row = (label, ore, sub = null) => h('li', { class: 'zb-dash__moneyrow' },
 const taxSub = (x) => `20,6 % av resultatet ${formatKronor(x.resultOre)}`
   + (x.paidOre === 0 ? '' : `, minus betald skatt ${formatKronor(x.paidOre)}`);
 
-function problemList(result) {
-  const items = [
-    ...result.balance.problems.map((p) => ({ tab: BALANCE_TAB, ...p })),
-    ...result.tax.problems.map((p) => ({ tab: TAX_TAB, ...p })),
-  ];
-  if (items.length === 0) return null;
-  return h('ul', { class: 'zb-small zb-dash__moneyproblems' },
-    items.map((p) => h('li', {}, `Rad ${p.row} i fliken ${p.tab}: ${p.message}`)));
-}
+const moneyProblems = (result) => problemList([
+  ...result.balance.problems.map((p) => ({ tab: BALANCE_TAB, ...p })),
+  ...result.tax.problems.map((p) => ({ tab: TAX_TAB, ...p })),
+]);
 
 function drawMoney({ invoices, expenseRows, today }, result) {
   const money = companyMoney({
@@ -56,7 +52,7 @@ function drawMoney({ invoices, expenseRows, today }, result) {
     money.paymentsAfterBalance
       ? h('p', { class: 'zb-body' }, `Skattebetalningar efter ${money.balance.date} räknas när du skriver in ett nytt saldo.`) : null,
     parts.length > 0 ? h('ul', { class: 'zb-dash__moneyrows' }, parts) : null,
-    problemList(result),
+    moneyProblems(result),
     h('p', { class: 'zb-small zb-dash__sub' }, NOTE),
   ];
 }
@@ -120,8 +116,7 @@ function drawCalendar(result, today) {
     rows.length === 0 ? h('p', { class: 'zb-body' }, 'Inga datum de närmaste 60 dagarna.')
       : h('ul', { class: 'zb-dash__calrows' }, rows.map(calendarRow)),
     laterCount > 0 ? h('p', { class: 'zb-small zb-dash__sub' }, `${laterCount} datum senare.`) : null,
-    result.problems.length === 0 ? null : h('ul', { class: 'zb-small zb-dash__moneyproblems' },
-      result.problems.map((p) => h('li', {}, `Rad ${p.row} i fliken ${CALENDAR_TAB}: ${p.message}`))),
+    problemList(result.problems.map((p) => ({ tab: CALENDAR_TAB, ...p }))),
   ];
 }
 
@@ -259,8 +254,7 @@ export async function forecastSection(holder, ctx) {
   } else if (result.status === 'ok') {
     if (goal === null) body.push(h('p', { class: 'zb-body' }, `Lägg till en rad för ${year} i fliken Mål för att sätta mål.`));
     if (result.problems.length > 0) {
-      body.push(h('ul', { class: 'zb-small zb-dash__moneyproblems' },
-        result.problems.map((p) => h('li', {}, `Rad ${p.row} i fliken ${GOALS_TAB}: ${p.message}`))));
+      body.push(problemList(result.problems.map((p) => ({ tab: GOALS_TAB, ...p }))));
     }
   } else {
     body.push(driveState(result, {

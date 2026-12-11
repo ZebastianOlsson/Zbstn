@@ -29,6 +29,8 @@ export function parseCalendarSheet(values) {
   const rows = [];
   const problems = [];
   for (const line of lines) {
+    // En rad med bara Klar ifyllt (t.ex. kryssrutor ända ner i arket) är ingen post.
+    if (['Datum', 'Vad', 'Länk', 'Anteckning'].every((name) => line.isEmpty(name))) continue;
     const date = parseSheetDate(line.cell('Datum'));
     if (date === null) { problems.push({ row: line.row, message: MSG.date }); continue; }
     const what = text(line.cell('Vad'));

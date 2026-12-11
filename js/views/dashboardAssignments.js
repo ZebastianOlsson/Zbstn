@@ -6,6 +6,7 @@ import { daysText } from '../core/companyCalendar.js';
 import { assignmentOverview } from '../core/assignments.js';
 import { loadAssignments, ASSIGNMENTS_TAB } from '../companyData.js';
 import { driveState } from './driveState.js';
+import { problemList } from './problemList.js';
 
 const TITLE_ID = 'zb-dash-uppdrag';
 const MISSING_TAB = 'Skapa fliken Uppdrag i kalkylarket med rubrikerna Kund och Slut.';
@@ -41,8 +42,7 @@ function drawAssignments(result, { entries, today }) {
     items.length === 0 ? h('p', { class: 'zb-body' }, EMPTY) : h('ul', { class: 'zb-dash__assignmentrows' }, items.map(assignmentRow)),
     endedCount > 0 ? h('p', { class: 'zb-small zb-dash__sub' },
       endedCount === 1 ? '1 avslutat uppdrag visas inte.' : `${endedCount} avslutade uppdrag visas inte.`) : null,
-    result.problems.length === 0 ? null : h('ul', { class: 'zb-small zb-dash__moneyproblems' },
-      result.problems.map((p) => h('li', {}, `Rad ${p.row} i fliken ${ASSIGNMENTS_TAB}: ${p.message}`))),
+    problemList(result.problems.map((p) => ({ tab: ASSIGNMENTS_TAB, ...p }))),
   ];
 }
 
