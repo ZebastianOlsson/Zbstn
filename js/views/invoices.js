@@ -151,7 +151,7 @@ function periodCell(from, to) {
 }
 
 function table(rows, today, { exVat = false } = {}) {
-  const head = ['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', ...(exVat ? ['Belopp exkl. moms'] : []), 'Belopp inkl. moms', 'Status'];
+  const head = ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', ...(exVat ? ['Belopp exkl. moms'] : []), 'Belopp inkl. moms', 'Status'];
   const numeric = new Set(['Belopp exkl. moms', 'Belopp inkl. moms']);
   return h('div', { class: 'zb-invoices__tablewrap' },
     h('table', { class: 'zb-invoices__table' },

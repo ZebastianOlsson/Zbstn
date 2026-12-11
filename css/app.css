@@ -98,6 +98,10 @@ a { color: var(--zb-green); }
   .zb-nav__item--logout { margin-top: auto; }
   .zb-main { margin-left: var(--zb-nav-width); padding: 2.5rem 3rem; }
 }
+/* Mellanbreda fönster (eller zoomade): lite mindre luft vid sidorna, så att tabeller ryms. */
+@media (min-width: 900px) and (max-width: 1199.98px) {
+  .zb-main { padding: 2.5rem 2rem; }
+}
 
 /*
  * Mobil: listen längst ned. Hemindikatorns yta (safe-area) läggs till under listen, inte inuti den.
@@ -635,10 +639,12 @@ a { color: var(--zb-green); }
 .zb-invoices__table td,
 .zb-invoice__table td { padding: 0.55rem 0.6rem; border-top: 1px solid var(--zb-border); vertical-align: top; }
 /* Listan ska rymmas bredvid menyn: rubriker, kund och period får brytas, datum, belopp och status inte. */
-.zb-invoices__table th { white-space: normal; vertical-align: bottom; }
-.zb-invoices__table th.zb-num { min-width: 7.5rem; } /* "Belopp inkl. moms" på högst två rader */
+.zb-invoices__table th { white-space: normal; vertical-align: bottom; letter-spacing: 0.08em; }
+.zb-invoices__table th,
+.zb-invoices__table td { padding-left: 0.4rem; padding-right: 0.4rem; }
+.zb-invoices__table th.zb-num { min-width: 6rem; } /* "Belopp inkl. moms" på högst tre rader */
 .zb-invoices__table td { white-space: nowrap; }
-.zb-invoices__table td.zb-invoices__customer { white-space: normal; min-width: 9rem; }
+.zb-invoices__table td.zb-invoices__customer { white-space: normal; min-width: 7rem; }
 .zb-invoices__table td.zb-invoices__period { white-space: normal; }
 .zb-invoices__date { white-space: nowrap; }
 .zb-invoices__table tbody tr:hover { background: var(--zb-card); }

@@ -338,7 +338,7 @@ test('listan visar fakturorna med status, belopp och förfallna markerade', asyn
   });
   const { page } = app;
   assert.deepEqual(await page.locator('.zb-invoices__table thead th').allTextContents(),
-    ['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
+    ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
   assert.deepEqual(await listRows(page), [
     ['Utkast', 'Kund AB', 'november 2026', '', '', '2 813,00 kr', 'Utkast'],
     ['8', 'Kund AB', 'november 2026', '2026-11-15', '2026-12-15', '5 625,00 kr', 'Utfärdad'],
@@ -443,20 +443,19 @@ test('listan får plats med marginal: fritt valt datumintervall och stort belopp
   assert.deepEqual((await listRows(page))[0],
     ['7', 'Kund AB', '2026-09-13 – 2026-10-06', '2026-12-10', '2027-01-09', '125 000,00 kr', 'Utfärdad']);
   assert.deepEqual(await page.locator('.zb-invoices__table thead th').allTextContents(),
-    ['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
-  // Tabellens minsta bredd lämnar marginal för typsnitt som ritas bredare (Windows): rutan är
-  // omkring 850 px bredvid menyn i ett fönster på 1200 px.
-  const smallest = await page.locator('.zb-invoices__table').evaluate((table) => {
+    ['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
+  // Ägarens fönster är 1280 px med 125 % zoom, alltså cirka 1020 px för sidan. Tabellen ska rymmas
+  // i 1000 px, och dess minsta bredd lämna marginal (vikt 500 från Google Fonts ritas lite bredare).
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const size = await page.locator('.zb-invoices__tablewrap').evaluate((el) => {
+    const table = el.querySelector('table');
     table.style.width = 'min-content';
-    const width = table.getBoundingClientRect().width;
+    const smallest = Math.round(table.getBoundingClientRect().width);
     table.style.width = '';
-    return Math.round(width);
+    return { smallest, scroll: el.scrollWidth, client: el.clientWidth };
   });
-  assert.ok(smallest <= 780, `tabellen behöver minst ${smallest} px`);
-  await page.setViewportSize({ width: 1180, height: 800 });
-  const size = await page.locator('.zb-invoices__tablewrap')
-    .evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
   assert.ok(size.scroll <= size.client, `tabellen är ${size.scroll} px i en ruta på ${size.client} px`);
+  assert.ok(size.smallest <= size.client - 30, `tabellen behöver minst ${size.smallest} px av ${size.client} px`);
   // Perioden bryts bara mellan datumen: varje rad är ett helt datum.
   const periodLines = await page.locator('.zb-invoices__period').first().evaluate((cell) => {
     const lines = new Map();
@@ -1146,7 +1145,7 @@ test('fakturor: fakturamanad=2026-11 visar intäktens rader och summan exkl. mom
     ['20', plain(formatKronor(-a.amount_ex_vat_ore))], ['8', plain(formatKronor(b.amount_ex_vat_ore))], ['7', plain(formatKronor(a.amount_ex_vat_ore))],
   ]);
   assert.deepEqual(await cells(page.locator('.zb-invoices__table thead tr')),
-    [['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp exkl. moms', 'Belopp inkl. moms', 'Status']]);
+    [['Nr', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp exkl. moms', 'Belopp inkl. moms', 'Status']]);
   const sum = b.amount_ex_vat_ore;
   assert.equal(plain(await page.locator('.zb-invoices__revenueline').innerText()), `Intäkt exkl. moms november 2026: ${plain(formatKronor(sum))}`);
   // Samma summa som Översikt räknar för månaden.
