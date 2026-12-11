@@ -26,22 +26,25 @@ function fakeApi({ saved = [], tables = {}, failSelect = false, selectAllError =
     async select(table, query) {
       if (failSelect) throw failSelect === true ? new ApiError('fel', { status: 400, code: '42703' }) : failSelect;
       if (table === 'invoice_drive_files') return saved.map((invoice_id) => ({ invoice_id }));
-      if (table === 'invoices') {
-        const m = /id=eq\.(\d+)/.exec(query);
-        if (m) return [INVOICES[m[1]]];
-        calls.push(['select', table, query]);
-        return Object.values(INVOICES).filter((i) => i.status !== 'draft').sort((a, b) => a.number - b.number);
+      // Som i databasen: is_credit_note finns bara i vyn invoice_list, inte i tabellen invoices.
+      if (table === 'invoices' && query.includes('is_credit_note')) {
+        throw new ApiError('fel', { status: 400, code: '42703' });
       }
       if (table === 'invoice_list') {
-        const inv = INVOICES[/id=eq\.(\d+)/.exec(query)[1]];
-        return [{ ...inv, pdf_path: `user-1/faktura-${inv.number}.pdf`, invoice_date: '2026-12-01' }];
+        const m = /id=eq\.(\d+)/.exec(query);
+        if (m) {
+          const inv = INVOICES[m[1]];
+          return [{ ...inv, pdf_path: `user-1/faktura-${inv.number}.pdf`, invoice_date: '2026-12-01' }];
+        }
+        calls.push(['select', table, query]);
+        return Object.values(INVOICES).filter((i) => i.status !== 'draft').sort((a, b) => a.number - b.number);
       }
       if (table === 'company_settings' && failSelect === false && tables.settingsRow) return [tables.settingsRow];
       return [];
     },
     async selectAll(table, query) {
       if (selectAllError[table]) throw selectAllError[table];
-      if (table === 'invoices' || table === 'invoice_drive_files') return this.select(table, query);
+      if (table === 'invoice_list' || table === 'invoice_drive_files') return this.select(table, query);
       return tables[table] ?? [];
     },
     async signedUrl(bucket, path, seconds) { calls.push(['signedUrl', bucket, path, seconds]); return `https://example.test/${path}`; },
@@ -69,7 +72,7 @@ test('missingInvoices: utkast och redan sparade räknas inte', async () => {
   const api = fakeApi({ saved: [2] });
   const rows = await missingInvoices(api);
   assert.deepEqual(rows.map((r) => r.id), [1, 3]);
-  assert.deepEqual(api.calls[0], ['select', 'invoices', 'select=id,number,is_credit_note,status&status=neq.draft&order=number']);
+  assert.deepEqual(api.calls[0], ['select', 'invoice_list', 'select=id,number,status,is_credit_note&status=neq.draft&order=number']);
 });
 
 test('saveInvoiceToDrive: rätt namn och rad', async () => {

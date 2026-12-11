@@ -225,14 +225,19 @@ function fakeDb({ entries = [], invoices = [], missing = [], hooks = {}, custome
     {
       path: /^\/rest\/v1\/invoice_list\?/,
       reply: (req) => {
-        const rows = where(db.invoices.map(listRow), req.path)
-          .sort((a, b) => (b.number == null) - (a.number == null) || (b.number ?? 0) - (a.number ?? 0) || b.id - a.id);
+        const rows = where(db.invoices.map(listRow), req.path);
+        // order=number (stigande) används av synken; annars som listan: utkast först, sedan nummer fallande.
+        if (/[?&]order=number(\.asc)?(&|$)/.test(req.path)) rows.sort((a, b) => a.number - b.number);
+        else rows.sort((a, b) => (b.number == null) - (a.number == null) || (b.number ?? 0) - (a.number ?? 0) || b.id - a.id);
         return { json: page(rows, req.path) };
       },
     },
     {
       path: /^\/rest\/v1\/invoices\?/,
-      reply: (req) => ({ json: where(db.invoices.map((i) => ({ ...i, is_credit_note: i.credits_invoice_id != null })), req.path).sort((a, b) => a.number - b.number) }),
+      // Som i databasen: tabellen invoices har ingen kolumn is_credit_note (den finns bara i vyn invoice_list).
+      reply: (req) => (/[?&]select=[^&]*is_credit_note/.test(req.path)
+        ? { status: 400, json: { code: '42703', message: 'column invoices.is_credit_note does not exist' } }
+        : { json: where(db.invoices, req.path).sort((a, b) => a.number - b.number) }),
     },
     {
       path: /^\/rest\/v1\/invoice_drive_files\?/,
@@ -415,6 +420,16 @@ test('listan får plats i 1280 px med lång kund och hela statusen synlig', asyn
   assert.equal(lines[0] > 1, true);
   assert.deepEqual(lines.slice(1), [1, 1, 1]);
   assert.deepEqual((await listRows(page))[2].slice(1, 3), [LONG.name, 'september 2026']);
+  assert.deepEqual(app.errors, []);
+});
+
+test('listan utan årsrad eller intäktsrad visar ingen text "null"', async (t) => {
+  const app = await open(t, {
+    hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]', entries: NOVEMBER,
+    invoices: [{ entryIds: [1], issued: { invoice_date: '2026-11-01', due_date: '2026-12-01' } }],
+  });
+  const text = await app.page.locator('.zb-invoices').textContent();
+  assert.doesNotMatch(text, /null/);
   assert.deepEqual(app.errors, []);
 });
 

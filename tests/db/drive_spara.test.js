@@ -2,6 +2,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshDb, USER_A, USER_B } from './helpers.js';
+import { INVOICE_SOURCE, INVOICE_COLUMNS } from '../../js/driveSave.js';
 
 let db;
 before(async () => { db = await freshDb({ today: '2026-12-31' }); });
@@ -122,6 +123,13 @@ test('04: rader kan inte ändras eller tas bort', async () => {
   await assert.rejects(A().q("update invoice_drive_files set drive_file_id = 'Annan_F1le-0123456789'"), denied);
   await assert.rejects(A().q('delete from invoice_drive_files'), denied);
   assert.equal((await A().q('select * from invoice_drive_files')).length, 1);
+});
+
+test('04: appens fråga efter fakturor fungerar mot databasen', async () => {
+  const id = await invoiceFor(A());
+  const rows = await A().q(`select ${INVOICE_COLUMNS} from ${INVOICE_SOURCE} where status <> 'draft' and id = $1`, [id]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].is_credit_note, false);
 });
 
 test('04: filen tål att köras igen', async () => {

@@ -10,6 +10,9 @@ import { renderPdf } from './pdf/browser.js';
 const MAX_BACKUP_BYTES = 5_242_880;
 // Stabil sortering för sidhämtningen; company_settings saknar id.
 const ORDER = { company_settings: 'owner_id', invoice_drive_files: 'invoice_id' };
+/** Fakturorna läses ur vyn invoice_list: is_credit_note finns bara där (testas mot databasen i tests/db/drive_spara.test.js). */
+export const INVOICE_SOURCE = 'invoice_list';
+export const INVOICE_COLUMNS = 'id,number,status,is_credit_note';
 
 /** Databasfilen 04 har inte körts: kolumnen eller tabellen finns inte (PostgREST 404 eller Postgres 42703/42P01). */
 function isMissingSchema(err) {
@@ -43,7 +46,7 @@ export async function readDriveTargets(api) {
 /** Utfärdade fakturor (inte utkast) utan rad i invoice_drive_files, sorterade på nummer. */
 export async function missingInvoices(api) {
   const [invoices, saved] = await Promise.all([
-    api.selectAll('invoices', 'select=id,number,is_credit_note,status&status=neq.draft&order=number'),
+    api.selectAll(INVOICE_SOURCE, `select=${INVOICE_COLUMNS}&status=neq.draft&order=number`),
     api.selectAll('invoice_drive_files', 'select=invoice_id&order=invoice_id'),
   ]);
   const done = new Set(saved.map((r) => r.invoice_id));
@@ -66,7 +69,7 @@ export async function fetchStoredPdf(api, path, fetchFn = globalThis.fetch) {
 /** Laddar upp fakturans PDF (skapas först om den saknas) och skriver raden i invoice_drive_files när det lyckats. */
 export async function saveInvoiceToDrive(api, google, invoiceId, folderId, { render = renderPdf, fetch = globalThis.fetch } = {}) {
   const path = await ensurePdf(api, { id: invoiceId }, render);
-  const [inv] = await api.select('invoices', `select=id,number,status,is_credit_note&id=eq.${invoiceId}`);
+  const [inv] = await api.select(INVOICE_SOURCE, `select=${INVOICE_COLUMNS}&id=eq.${invoiceId}`);
   const bytes = await fetchStoredPdf(api, path, fetch);
   const file = await google.createFile(folderId, { name: pdfFileName(inv), mimeType: 'application/pdf', bytes });
   await api.insert('invoice_drive_files', { invoice_id: invoiceId, drive_file_id: file.id, folder_id: folderId });

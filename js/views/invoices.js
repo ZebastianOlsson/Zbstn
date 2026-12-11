@@ -72,12 +72,14 @@ export async function render(el, { api, google, navigate, params, today }) {
   const summary = (className, text) => h('div', { class: 'zb-invoices__paid' },
     h('p', { class: `zb-body ${className}` }, text),
     h('a', { href: '#/fakturor' }, 'Visa alla fakturor'));
-  box.replaceChildren(
+  // replaceChildren skriver null som texten "null", så raderna som inte visas tas bort först.
+  box.replaceChildren(...[
     h('div', { class: 'zb-invoices__filters' }, field('Status', statusSelect), field('Kund', customerSelect)),
     paidYear ? summary('zb-invoices__paidline', `Betalt och återbetalt ${paidYear}: ${sumOf('total_ore')}`) : null,
     revenuePeriod ? summary('zb-invoices__revenueline', `Intäkt exkl. moms ${periodName(revenuePeriod)}: ${sumOf('amount_ex_vat_ore')}`) : null,
     shown.length > 0 ? table(shown, today, { exVat: Boolean(revenuePeriod) })
-      : h('p', { class: 'zb-body zb-invoices__empty' }, rows.length === 0 ? 'Inga fakturor ännu.' : 'Inga fakturor med det urvalet.'));
+      : h('p', { class: 'zb-body zb-invoices__empty' }, rows.length === 0 ? 'Inga fakturor ännu.' : 'Inga fakturor med det urvalet.'),
+  ].filter(Boolean));
   box.dataset.filter = `${status}|${kund}`;
   if (paidYear) box.dataset.paid = paidYear;
   if (revenuePeriod) box.dataset.revenue = revenuePeriod;
