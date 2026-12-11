@@ -423,6 +423,60 @@ test('listan får plats i 1280 px med lång kund och hela statusen synlig', asyn
   assert.deepEqual(app.errors, []);
 });
 
+test('listan får plats med marginal: fritt valt datumintervall och stort belopp', async (t) => {
+  const app = await open(t, {
+    hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]',
+    entries: [entry(40, '2026-09-20', 6000, '- Uppdrag')],
+    invoices: [{ entryIds: [40], period_from: '2026-09-13', period_to: '2026-10-06',
+      issued: { invoice_date: '2026-12-10', due_date: '2027-01-09' } }],
+  });
+  const { page } = app;
+  // Testerna går inte ut på nätet, så Work Sans från Google Fonts saknas och ersätts av ett smalare typsnitt.
+  // Samma typsnitt finns i fonts/ (för PDF:en); med det mäts tabellen som hos ägaren.
+  await page.addStyleTag({ content: `
+    @font-face { font-family: 'Work Sans'; font-weight: 400; src: url('fonts/WorkSans-Regular.ttf'); }
+    @font-face { font-family: 'Work Sans'; font-weight: 600; src: url('fonts/WorkSans-SemiBold.ttf'); }` });
+  await page.evaluate(async () => {
+    await Promise.all(['400 16px "Work Sans"', '600 16px "Work Sans"'].map((f) => document.fonts.load(f)));
+  });
+  assert.equal(await page.evaluate(() => document.fonts.check('600 16px "Work Sans"')), true);
+  assert.deepEqual((await listRows(page))[0],
+    ['7', 'Kund AB', '2026-09-13 – 2026-10-06', '2026-12-10', '2027-01-09', '125 000,00 kr', 'Utfärdad']);
+  assert.deepEqual(await page.locator('.zb-invoices__table thead th').allTextContents(),
+    ['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', 'Belopp inkl. moms', 'Status']);
+  // Tabellens minsta bredd lämnar marginal för typsnitt som ritas bredare (Windows): rutan är
+  // omkring 850 px bredvid menyn i ett fönster på 1200 px.
+  const smallest = await page.locator('.zb-invoices__table').evaluate((table) => {
+    table.style.width = 'min-content';
+    const width = table.getBoundingClientRect().width;
+    table.style.width = '';
+    return Math.round(width);
+  });
+  assert.ok(smallest <= 780, `tabellen behöver minst ${smallest} px`);
+  await page.setViewportSize({ width: 1180, height: 800 });
+  const size = await page.locator('.zb-invoices__tablewrap')
+    .evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  assert.ok(size.scroll <= size.client, `tabellen är ${size.scroll} px i en ruta på ${size.client} px`);
+  // Perioden bryts bara mellan datumen: varje rad är ett helt datum.
+  const periodLines = await page.locator('.zb-invoices__period').first().evaluate((cell) => {
+    const lines = new Map();
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (let i = 0; i < node.length; i += 1) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const top = Math.round(range.getBoundingClientRect().top);
+        if (range.getClientRects().length > 0) lines.set(top, (lines.get(top) ?? '') + node.data[i]);
+      }
+    }
+    return [...lines.values()].map((l) => l.trim());
+  });
+  assert.ok(periodLines.every((l) => /^\d{4}-\d{2}-\d{2}( –)?$/.test(l)) || periodLines.length === 1,
+    `perioden bryts så här: ${JSON.stringify(periodLines)}`);
+  assert.deepEqual(app.errors, []);
+});
+
 test('listan utan årsrad eller intäktsrad visar ingen text "null"', async (t) => {
   const app = await open(t, {
     hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]', entries: NOVEMBER,

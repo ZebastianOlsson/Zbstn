@@ -640,6 +640,7 @@ a { color: var(--zb-green); }
 .zb-invoices__table td { white-space: nowrap; }
 .zb-invoices__table td.zb-invoices__customer { white-space: normal; min-width: 9rem; }
 .zb-invoices__table td.zb-invoices__period { white-space: normal; }
+.zb-invoices__date { white-space: nowrap; }
 .zb-invoices__table tbody tr:hover { background: var(--zb-card); }
 .zb-invoices__link { font-weight: 600; }
 

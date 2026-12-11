@@ -139,18 +139,30 @@ async function addDriveLine(box, api, google) {
 const periodName = (period) => (period.length === 4 ? period : `${monthName(Number(period.slice(5, 7)))} ${period.slice(0, 4)}`);
 
 /** exVat: en kolumn med beloppet exkl. moms, som intäktens summa bygger på. */
+// Långa rubriker får brytas före "datum", så att kolumnen inte blir bredare än datumen under.
+const HEAD_BREAK = { Fakturadatum: ['Faktura', 'datum'], Förfallodatum: ['Förfallo', 'datum'] };
+
+/** Perioden bryts bara mellan datumen, aldrig inne i ett datum. */
+function periodCell(from, to) {
+  const text = periodText(from, to);
+  const [start, end] = text.split(' – ');
+  return h('td', { class: 'zb-invoices__period' }, end == null ? text
+    : [h('span', { class: 'zb-invoices__date' }, `${start} –`), ' ', h('span', { class: 'zb-invoices__date' }, end)]);
+}
+
 function table(rows, today, { exVat = false } = {}) {
   const head = ['Nummer', 'Kund', 'Period', 'Fakturadatum', 'Förfallodatum', ...(exVat ? ['Belopp exkl. moms'] : []), 'Belopp inkl. moms', 'Status'];
   const numeric = new Set(['Belopp exkl. moms', 'Belopp inkl. moms']);
   return h('div', { class: 'zb-invoices__tablewrap' },
     h('table', { class: 'zb-invoices__table' },
-      h('thead', {}, h('tr', {}, head.map((text) => h('th', { scope: 'col', class: numeric.has(text) ? 'zb-num' : null }, text)))),
+      h('thead', {}, h('tr', {}, head.map((text) => h('th', { scope: 'col', class: numeric.has(text) ? 'zb-num' : null },
+        HEAD_BREAK[text] ? [HEAD_BREAK[text][0], h('wbr'), HEAD_BREAK[text][1]] : text)))),
       h('tbody', {}, rows.map((r) => {
         const shown = displayStatus(r, today);
         return h('tr', {},
           h('td', {}, h('a', { href: `#/fakturor/${r.id}`, class: 'zb-invoices__link' }, r.number == null ? 'Utkast' : String(r.number))),
           h('td', { class: 'zb-invoices__customer' }, r.customer_name),
-          h('td', { class: 'zb-invoices__period' }, periodText(r.period_from, r.period_to)),
+          periodCell(r.period_from, r.period_to),
           h('td', {}, r.invoice_date ?? ''),
           h('td', {}, r.due_date ?? ''),
           exVat ? h('td', { class: 'zb-num' }, formatKronor(r.amount_ex_vat_ore)) : null,
