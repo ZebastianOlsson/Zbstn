@@ -845,11 +845,12 @@ const MISSING_TAB = { status: 400, json: { error: { message: 'Unable to parse ra
 const CALENDAR_HEADER = ['Datum', 'Vad', 'Klar', 'Länk', 'Anteckning'];
 const GOALS_HEADER = ['År', 'Intäktsmål', 'Timmar per vecka', 'Lediga dagar kvar', 'Preliminärskatt per månad', 'Anteckning'];
 const GOALS_OK = [GOALS_HEADER, [2026, '1 200 000 kr', '37,5', 5, 3000, 'Påhittad anteckning']];
-const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK, kalender = [CALENDAR_HEADER], mal = GOALS_OK } = {}) => (req) => {
+const ASSIGNMENTS_HEADER = ['Kund', 'Uppdrag', 'Start', 'Slut', 'Påminn dagar innan', 'Avtal', 'Anteckning'];
+const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK, kalender = [CALENDAR_HEADER], mal = GOALS_OK, uppdrag = [ASSIGNMENTS_HEADER] } = {}) => (req) => {
   const url = decodeURIComponent(req.url);
-  const tab = ['Saldo', 'Skatt', 'Dagbok', 'Bolagskalender', 'Mål'].find((name) => url.includes(`'${name}'`));
+  const tab = ['Saldo', 'Skatt', 'Dagbok', 'Bolagskalender', 'Mål', 'Uppdrag'].find((name) => url.includes(`'${name}'`));
   if (tab === undefined) return { json: { values: COSTS } };
-  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER], Bolagskalender: kalender, Mål: mal }[tab];
+  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER], Bolagskalender: kalender, Mål: mal, Uppdrag: uppdrag }[tab];
   return values === null ? MISSING_TAB : { json: { values } };
 };
 const moneyDone = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__money[data-money="${state}"]`).waitFor();
@@ -1237,4 +1238,83 @@ test('Prognos och mål: ett negativt resultat får samma färg som Fritt att anv
   });
   assert.deepEqual(same[0], same[1]);
   assert.deepEqual(app.errors, []);
+});
+
+
+// ---- Uppdrag (Drive: fliken Uppdrag) ----
+
+const assignmentsDone = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__assignments[data-assignments="${state}"]`).waitFor();
+const assignmentsText = async (page) => text(await page.locator('.zb-dash__assignments').innerText());
+const ASSIGNMENT_ROWS = [
+  ASSIGNMENTS_HEADER,
+  ['Nytt Bolag AB', '', '2027-02-01', '', '', '', ''],
+  ['Exempelbolaget AB', 'Rådgivning', '', '', '', '', ''],
+  ['Okänd AB', '', serial('2026-01-01'), '2027-06-30', '', 'javascript:alert(1)', ''],
+  ['Kund AB', 'Utveckling', '2026-11-01', serial('2026-12-20'), '', 'https://example.com/avtal', 'Påhittad anteckning'],
+  ['Gammal AB', 'Klart', '2026-01-01', '2026-06-30', '', '', ''],
+];
+
+test('Uppdrag: efter Kommande datum, rätt ordning och texter, varning, timmar och avslutade', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ uppdrag: ASSIGNMENT_ROWS }) });
+  await assignmentsDone(app.page);
+  const order = await app.page.locator('.zb-dash > section, .zb-dash > h1').evaluateAll((els) => els.map((e) => e.className));
+  const iCal = order.findIndex((c) => c.includes('zb-dash__calendar'));
+  assert.ok(iCal >= 0 && order[iCal + 1].includes('zb-dash__assignments'), order.join('|'));
+  const items = app.page.locator('.zb-dash__assignments li.zb-dash__assignment');
+  assert.equal(await items.count(), 4);
+  const kund = text(await items.nth(0).innerText());
+  assert.ok(kund.startsWith('Kund AB · Utveckling slutar 2026-12-20, om 17 dagar Avtal'), kund);
+  assert.ok(kund.includes('Dags att förlänga eller hitta nästa uppdrag.'), kund);
+  assert.ok(kund.includes(`${text(formatHours(1110))} sedan 2026-11-01`), kund);
+  assert.ok(kund.endsWith('Påhittad anteckning'), kund);
+  assert.equal(await items.nth(0).locator('.zb-dash__date--soon').count(), 1);
+  const okand = text(await items.nth(1).innerText());
+  assert.ok(okand.startsWith('Okänd AB slutar 2027-06-30, om 209 dagar'), okand);
+  assert.ok(okand.includes('Ingen tid i appen på Okänd AB.'), okand);
+  assert.ok(!okand.includes('Dags att förlänga'));
+  const exempel = text(await items.nth(2).innerText());
+  assert.ok(exempel.startsWith('Exempelbolaget AB · Rådgivning tills vidare'), exempel);
+  assert.ok(exempel.endsWith(text(formatHours(540))), exempel);
+  const nytt = text(await items.nth(3).innerText());
+  assert.equal(nytt, 'Nytt Bolag AB börjar 2027-02-01');
+  assert.equal(await app.page.locator('.zb-dash__assignments .zb-dash__date--soon').count(), 1);
+  const body = await assignmentsText(app.page);
+  assert.ok(body.startsWith('Uppdrag'), body);
+  assert.ok(body.includes('1 avslutat uppdrag visas inte.'), body);
+  assert.ok(!body.includes('Gammal AB'));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Uppdrag: Avtal är en länk i ny flik bara för https', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ uppdrag: ASSIGNMENT_ROWS }) });
+  await assignmentsDone(app.page);
+  const links = app.page.locator('.zb-dash__assignments a');
+  assert.equal(await links.count(), 1);
+  assert.equal(text(await links.first().innerText()), 'Avtal');
+  assert.equal(await links.first().getAttribute('href'), 'https://example.com/avtal');
+  assert.equal(await links.first().getAttribute('target'), '_blank');
+  assert.match(await links.first().getAttribute('rel'), /noopener/);
+  assert.deepEqual(app.errors, []);
+});
+
+test('Uppdrag: saknad flik, tom flik och radfel', async (t) => {
+  const missing = await open(t, { drive: 'connected', sheets: moneySheets({ uppdrag: null }) });
+  await assignmentsDone(missing.page, 'missing_tab');
+  assert.ok((await assignmentsText(missing.page)).includes('Skapa fliken Uppdrag i kalkylarket med rubrikerna Kund och Slut.'));
+  const empty = await open(t, { drive: 'connected', sheets: moneySheets({ uppdrag: [ASSIGNMENTS_HEADER] }) });
+  await assignmentsDone(empty.page);
+  assert.ok((await assignmentsText(empty.page)).includes('Inga pågående uppdrag. Skriv in dina uppdrag i fliken Uppdrag.'));
+  const bad = await open(t, { drive: 'connected', sheets: moneySheets({ uppdrag: [ASSIGNMENTS_HEADER, ['', 'Något', '', '', '', '', ''], ['Kund AB', '', '', '', '', '', '']] }) });
+  await assignmentsDone(bad.page);
+  const body = await assignmentsText(bad.page);
+  assert.ok(body.includes('Rad 2 i fliken Uppdrag: Kund saknas.'), body);
+  assert.equal(await bad.page.locator('.zb-dash__assignments li.zb-dash__assignment').count(), 1);
+  for (const app of [missing, empty, bad]) assert.deepEqual(app.errors, []);
+});
+
+test('Uppdrag: utan anslutet Drive finns ingen ruta', async (t) => {
+  const off = await open(t, { drive: 'disconnected', sheets: moneySheets({ uppdrag: ASSIGNMENT_ROWS }) });
+  await costsReady(off.page, 'not_connected');
+  assert.equal(await off.page.locator('.zb-dash__assignments:not([hidden])').count(), 0);
+  assert.equal(await off.page.getByText('Uppdrag', { exact: true }).count(), 0);
 });

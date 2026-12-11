@@ -132,6 +132,32 @@ Exempel:
 | 2026-12-23 | Deklarera moms | | https://example.com/moms | Påhittad anteckning |
 | 2026-11-20 | Möte med redovisningskonsulten | x | | |
 
+## Fliken Uppdrag
+
+Översikt visar **Uppdrag** från fliken **Uppdrag** i samma kalkylark: vilka uppdrag du har, när de slutar och när det är dags att förlänga eller hitta nästa. Appen skriver aldrig i arket och läser inte avtalsfilerna.
+
+| Rubrik | Krävs | Innehåll |
+| --- | --- | --- |
+| Kund | ja | kundens namn, som i appen |
+| Uppdrag | nej | kort beskrivning |
+| Start | nej | första dagen |
+| Slut | ja (rubriken) | sista dagen. Tom cell betyder tills vidare. |
+| Påminn dagar innan | nej | heltal 0–365. Tomt betyder 60. |
+| Avtal | nej | länk som börjar med `https://`, visas som Avtal. Andra värden används inte. |
+| Anteckning | nej | visas i liten text |
+
+- Rubrikerna står på första raden. Datum kan vara ett datum i arket eller text som 2026-12-23. Tomma rader hoppas över.
+- Ett uppdrag med slutdatum inom påminnelsetiden markeras med gult och får raden "Dags att förlänga eller hitta nästa uppdrag.". Uppdrag som har slutat visas inte, bara hur många de är.
+- Timmarna räknas från appens tidposter på kunden, från Start till och med idag eller Slut. Kundnamnet matchas utan hänsyn till stora och små bokstäver och mellanslag runt namnet. Finns ingen tid på kunden i appen säger raden det.
+- Saknas fliken eller rubrikerna, eller går en rad inte att läsa, visar Översikt vad som ska göras, med radnummer.
+
+Exempel:
+
+| Kund | Uppdrag | Start | Slut | Påminn dagar innan | Avtal | Anteckning |
+| --- | --- | --- | --- | --- | --- | --- |
+| Kund AB | Utveckling | 2026-09-01 | 2027-01-31 | 60 | https://example.com/avtal | Påhittad anteckning |
+| Exempel AB | Rådgivning | | | | | |
+
 ## Fliken Mål
 
 Översikt visar **Prognos och mål** för innevarande år, och använder fliken **Mål** i samma kalkylark för dina mål. Appen skriver aldrig i arket. Rubrikerna står på första raden. Bara **År** krävs, och övriga kolumner får saknas: då räknas värdet som inte ifyllt. Raden för innevarande år används (finns flera rader för samma år gäller den sista).

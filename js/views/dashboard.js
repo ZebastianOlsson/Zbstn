@@ -12,6 +12,7 @@ import { loadDiary } from '../diaryData.js';
 import { barChart } from './charts.js';
 import { driveState } from './driveState.js';
 import { moneySection, calendarSection, forecastSection } from './dashboardCompany.js';
+import { assignmentsSection } from './dashboardAssignments.js';
 
 const NO_TIME = 'Ingen tid registrerad än.';
 const BILLED = { key: 'billed', label: 'Fakturerad', cssVar: '--zb-chart-billed' };
@@ -60,6 +61,8 @@ export async function render(el, { api, google, today }) {
     readCosts(holders, data.invoices, data.entries); // Översikt väntar inte på Google
     readDiary();
     calendarSection(holders.calendar, { today, api, google }).catch((err) => console.error('Kalendern gick inte att visa', err));
+    assignmentsSection(holders.assignments, { entries: data.entries, today, api, google })
+      .catch((err) => console.error('Uppdragen gick inte att visa', err));
   }
 
   /**
@@ -125,7 +128,10 @@ export async function render(el, { api, google, today }) {
     }
     if (result.status !== 'ok') {
       const box = (alert) => h('div', { class: 'zb-card zb-dash__drive' }, driveState(result, {
-        google, reload: () => { readDiary(); calendarSection(holders.calendar, { today, api, google }); return readCosts(holders, invoices, entries); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
+        google, reload: () => {
+          readDiary(); calendarSection(holders.calendar, { today, api, google });
+          assignmentsSection(holders.assignments, { entries, today, api, google }).catch((err) => console.error('Uppdragen gick inte att visa', err));
+          return readCosts(holders, invoices, entries); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
       }));
       costs.replaceChildren(box(true));
       chart.replaceChildren(box(false)); // samma läge en gång till, utan att läsas upp igen
@@ -230,6 +236,7 @@ function draw(root, { entries, invoices }, today) {
     money: h('section', { class: 'zb-dash__section zb-dash__money', 'aria-labelledby': 'zb-dash-pengar-i-bolaget', hidden: true }),
     forecast: h('section', { class: 'zb-dash__section zb-dash__forecast', 'aria-labelledby': 'zb-dash-prognos-och-mal', hidden: true }),
     calendar: h('section', { class: 'zb-dash__section zb-dash__calendar', 'aria-labelledby': 'zb-dash-kommande-datum', hidden: true }),
+    assignments: h('section', { class: 'zb-dash__section zb-dash__assignments', 'aria-labelledby': 'zb-dash-uppdrag', hidden: true }),
   };
 
   root.replaceChildren(
@@ -239,6 +246,7 @@ function draw(root, { entries, invoices }, today) {
     holders.money,
     holders.forecast,
     holders.calendar,
+    holders.assignments,
     billingSection,
     section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
     section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),

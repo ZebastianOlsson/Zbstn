@@ -1036,6 +1036,11 @@ a { color: var(--zb-green); }
 .zb-dash__calrow { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.75rem; row-gap: 0.1rem; }
 .zb-dash__calwhat { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .zb-dash__calnote { flex-basis: 100%; }
+.zb-dash__assignments[hidden] { display: none; }
+.zb-dash__assignmentrows { display: grid; gap: 0.9rem; list-style: none; padding: 0; margin: 0; }
+.zb-dash__assignment { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.75rem; row-gap: 0.1rem; }
+.zb-dash__assignmenttitle { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.zb-dash__assignmentline { flex-basis: 100%; overflow-wrap: anywhere; }
 .zb-dash__date { font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 0.5rem; border-radius: 4px; font-weight: 600; }
 .zb-dash__date--overdue { border: 1px solid var(--zb-danger); border-left-width: 4px; color: var(--zb-danger); background: var(--zb-card); }
 .zb-dash__date--soon { background: var(--zb-yellow); color: var(--zb-on-yellow); }
