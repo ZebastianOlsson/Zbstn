@@ -19,7 +19,7 @@ function isDone(cell) {
 }
 
 // Bara adresser som börjar med https:// används.
-function parseLink(cell) {
+export function parseLink(cell) {
   const value = text(cell);
   return value.startsWith('https://') && value.length > 'https://'.length ? value : null;
 }
@@ -47,7 +47,7 @@ export function parseCalendarSheet(values) {
 }
 
 // Hela dagar från a till b (båda ÅÅÅÅ-MM-DD), räknat i UTC så att sommartid inte spelar roll.
-function daysBetween(a, b) {
+export function daysBetween(a, b) {
   const ms = (iso) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
   return Math.round((ms(b) - ms(a)) / 86400000);
 }
