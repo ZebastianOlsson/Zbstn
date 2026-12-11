@@ -1,0 +1,93 @@
+// Spara i Drive: fakturornas PDF:er och säkerhetskopian läggs som nya filer i ägarens mappar. Inget i Drive ändras
+// eller tas bort; en rad i invoice_drive_files visar vilka fakturor som redan är sparade.
+import { ApiError, MESSAGES } from './api.js';
+import { GoogleError } from './google.js';
+import { BACKUP_TABLES, buildBackup, backupFileName } from './core/backup.js';
+import { ensurePdf, pdfFileName, PDF_BUCKET } from './invoiceData.js';
+import { renderPdf } from './pdf/browser.js';
+
+/** Drive tar emot uppladdningar upp till 5 MB i ett anrop (se createFile). */
+const MAX_BACKUP_BYTES = 5_242_880;
+// Stabil sortering för sidhämtningen; company_settings saknar id.
+const ORDER = { company_settings: 'owner_id', invoice_drive_files: 'invoice_id' };
+
+/**
+ * Mapparna och API-nyckeln från company_settings, eller null när kolumnerna saknas (databasfilen 04 har inte körts).
+ * Ett värde som saknas är null.
+ */
+export async function readDriveTargets(api) {
+  let row;
+  try {
+    [row] = await api.select('company_settings',
+      'select=invoices_folder_id,invoices_folder_name,backups_folder_id,backups_folder_name,google_api_key');
+  } catch (err) {
+    console.error('Drive-inställningarna kunde inte läsas', err);
+    return null;
+  }
+  return {
+    invoicesFolderId: row?.invoices_folder_id ?? null,
+    invoicesFolderName: row?.invoices_folder_name ?? null,
+    backupsFolderId: row?.backups_folder_id ?? null,
+    backupsFolderName: row?.backups_folder_name ?? null,
+    apiKey: row?.google_api_key ?? null,
+  };
+}
+
+/** Utfärdade fakturor (inte utkast) utan rad i invoice_drive_files, sorterade på nummer. */
+export async function missingInvoices(api) {
+  const [invoices, saved] = await Promise.all([
+    api.select('invoices', 'select=id,number,is_credit_note,status&status=neq.draft&order=number'),
+    api.select('invoice_drive_files', 'select=invoice_id'),
+  ]);
+  const done = new Set(saved.map((r) => r.invoice_id));
+  return invoices.filter((inv) => !done.has(inv.id));
+}
+
+async function fetchBytes(api, path, fetch) {
+  const url = await api.signedUrl(PDF_BUCKET, path, 60);
+  let response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new ApiError(MESSAGES.network);
+  }
+  if (!response.ok) throw new ApiError(MESSAGES.generic, { status: response.status });
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+/** Laddar upp fakturans PDF (skapas först om den saknas) och skriver raden i invoice_drive_files när det lyckats. */
+export async function saveInvoiceToDrive(api, google, invoiceId, folderId, { render = renderPdf, fetch = globalThis.fetch } = {}) {
+  const path = await ensurePdf(api, { id: invoiceId }, render);
+  const [inv] = await api.select('invoices', `select=id,number,status,is_credit_note&id=eq.${invoiceId}`);
+  const bytes = await fetchBytes(api, path, fetch);
+  const file = await google.createFile(folderId, { name: pdfFileName(inv), mimeType: 'application/pdf', bytes });
+  await api.insert('invoice_drive_files', { invoice_id: invoiceId, drive_file_id: file.id, folder_id: folderId });
+}
+
+/** Sparar alla fakturor som saknas, en i taget. Första felet kastas; det som redan är sparat ligger kvar. Svarar med antalet. */
+export async function syncInvoices(api, google, folderId, deps) {
+  let saved = 0;
+  for (const inv of await missingInvoices(api)) {
+    await saveInvoiceToDrive(api, google, inv.id, folderId, deps);
+    saved += 1;
+  }
+  return saved;
+}
+
+/** Hela databasen som JSON-text; samma innehåll för nedladdning och Drive. Misslyckas något anrop kastas felet. */
+export async function backupJson(api, nowIso) {
+  const tables = {};
+  for (const name of BACKUP_TABLES) tables[name] = await api.selectAll(name, `select=*&order=${ORDER[name] ?? 'id'}`);
+  return JSON.stringify(buildBackup(tables, nowIso), null, 2);
+}
+
+/** Laddar upp säkerhetskopian och sparar datumet. För stor kopia kastar GoogleError('too_large') utan uppladdning. */
+export async function saveBackupToDrive(api, google, folderId, today) {
+  const nowIso = new Date().toISOString();
+  const json = await backupJson(api, nowIso);
+  const bytes = new TextEncoder().encode(json);
+  if (bytes.length > MAX_BACKUP_BYTES) throw new GoogleError('too_large');
+  await google.createFile(folderId, { name: backupFileName(today), mimeType: 'application/json', bytes });
+  await api.upsert('company_settings', { last_backup_at: nowIso });
+  return { nowIso };
+}

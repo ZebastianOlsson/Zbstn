@@ -9,7 +9,7 @@ import { formatHours, parseIsoDate } from '../core/format.js';
 import { displayStatus, STATUS_LABEL, periodText, dueDate } from '../core/invoice.js';
 import { buildInvoiceDocument } from '../core/invoiceDocument.js';
 import { parseNotes, notesSummary } from '../core/notes.js';
-import { renderInvoicePdf, FONT_FILES } from '../pdf/render.js';
+import { renderPdf } from '../pdf/browser.js';
 import { documentInput, ensurePdf, unbilledEntries, readinessLinks, pdfFileName, PDF_BUCKET } from '../invoiceData.js';
 
 const NOT_FOUND = 'Fakturan finns inte.';
@@ -30,35 +30,6 @@ const creditQuestion = (number, date) =>
 
 /** Meddelandet som ska visas när nästa faktura ritas, t.ex. när en ny kreditfaktura öppnas: { id, text }. */
 let pendingNotice = null;
-
-// ---- PDF i webbläsaren ----
-
-let fontsLoading = null;
-
-/** Typsnitten hämtas en gång per sidvisning. Misslyckas hämtningen görs ett nytt försök nästa gång. */
-function loadFonts() {
-  fontsLoading ??= Promise.all(Object.entries(FONT_FILES).map(async ([key, path]) => {
-    let response;
-    try {
-      response = await fetch(path);
-    } catch {
-      throw new ApiError(MESSAGES.network);
-    }
-    if (!response.ok) throw new Error(`Typsnittet ${path} kunde inte hämtas (${response.status}).`);
-    return [key, new Uint8Array(await response.arrayBuffer())];
-  })).then(Object.fromEntries, (err) => {
-    fontsLoading = null;
-    throw err;
-  });
-  return fontsLoading;
-}
-
-/** Fakturans PDF med pdf-lib och fontkit från vendor/ (index.html). */
-async function renderPdf(doc) {
-  const { PDFLib, fontkit } = window;
-  if (!PDFLib || !fontkit) throw new Error('pdf-lib eller fontkit är inte laddat.');
-  return renderInvoicePdf(doc, { PDFLib, fontkit, fonts: await loadFonts() });
-}
 
 /** Sparar en fil på ägarens dator. */
 function download(blob, fileName) {

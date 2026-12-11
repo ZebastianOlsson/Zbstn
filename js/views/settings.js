@@ -5,15 +5,14 @@ import { h, busy, showError, clearError, errorText } from '../ui.js';
 import { ApiError } from '../api.js';
 import { priceField, parsePrice } from './price.js';
 import { textValue, multilineValue, fieldText } from './fields.js';
-import { BACKUP_TABLES, buildBackup, backupFileName, localDateOf } from '../core/backup.js';
+import { backupFileName, localDateOf } from '../core/backup.js';
+import { backupJson } from '../driveSave.js';
 import { parseDriveId } from '../core/expenses.js';
 import { GoogleError } from '../google.js';
 
 export const BACKUP_DONE_EVENT = 'zb:backup-done';
 
 const PRICE_ERROR = 'Skriv timpriset i kronor, t.ex. 1 000.';
-// Stabil sortering för sidhämtningen; company_settings saknar id.
-const ORDER = { company_settings: 'owner_id', invoice_drive_files: 'invoice_id' };
 const NO_BACKUP = 'Ingen kopia ännu.';
 
 const NUMBER_ERROR = 'Fakturanumret måste vara 1 eller högre.';
@@ -361,11 +360,10 @@ function backupCard(api, today, lastBackupAt) {
   /** Hela förloppet under en spärrad knapp. Svarar { nowIso } eller { nowIso, saveError } när bara datumet misslyckades. */
   async function backup() {
     // 1. Hämta allt. Misslyckas något anrop kastas felet och ingenting laddas ned.
-    const tables = {};
-    for (const name of BACKUP_TABLES) tables[name] = await api.selectAll(name, `select=*&order=${ORDER[name] ?? 'id'}`);
-    // 2. Ladda ned filen.
     const nowIso = new Date().toISOString();
-    download(JSON.stringify(buildBackup(tables, nowIso), null, 2), backupFileName(today));
+    const json = await backupJson(api, nowIso);
+    // 2. Ladda ned filen.
+    download(json, backupFileName(today));
     // 3. Spara datumet. Filen är redan nedladdad om det misslyckas.
     try {
       await api.upsert('company_settings', { last_backup_at: nowIso });
