@@ -91,21 +91,26 @@ raderna från Kostnader.
 
 ### Prognos för intäkter
 
-- **Fakturerat** = `resultForYear(invoices, expenseRows, year).revenueOre`, samma som Intäkter i år.
-- **Tid som inte är fakturerad** = värdet av årets tidposter som inte är fakturerade, alltså med läget
-  `unbilled` eller `draft`, räknat som `toInvoice` (per kund, månad och projekt med pris). Tidposter i
-  utkast räknas här eftersom utkastet ännu inte är en intäkt.
+- Intäkten räknas på arbetsdatum och bara fram till och med today. Fakturor påverkar inte intäkten (de används
+  bara för kostnaderna via `resultForYear`). Tidposter efter today räknas inte någonstans i prognosen.
+- **Arbetat hittills** = värdet av årets tidposter med datum till och med today, i alla lägen (fakturerade,
+  utkast och ofakturerade), räknat som `toInvoice` (per kund, månad och projekt med pris) efter att varje
+  post satts till läget `unbilled`. Tidposter utan pris ger 0.
+- **varav inte fakturerat** = samma beräkning men bara för poster med läget `unbilled` eller `draft`. Det är en
+  underrad och räknas inte en gång till. Raden visas bara när beloppet är större än 0.
 - **Resten av året:**
   - `dagar = max(0, workdays(dagen efter today, year-12-31) − ledigaDagarKvar)`, där `ledigaDagarKvar` är 0
     om det inte är ifyllt.
   - `minuterPerDag`: med Timmar per vecka i målet är det `divRound(timmarPerVecka × 60, 5)`. Annars är det
-    snittet för de fyra senaste hela veckorna före innevarande vecka, `divRound(summan av deras minuter, 20)`.
-  - `snittpris` (öre per timme) = `divRound(Σ minuter × pris, Σ minuter)` över årets tidposter som har pris.
+    `divRound(prissatta minuter under de fyra senaste hela veckorna före innevarande vecka, workdays(måndagen i
+    den första av dem, söndagen i den sista))`. Prissatta är poster med pris. Är antalet arbetsdagar 0 blir
+    `minuterPerDag` 0 (orsak `no_hours`).
+  - `snittpris` (öre per timme) = `divRound(Σ minuter × pris, Σ minuter)` över årets tidposter som har pris och datum till och med today.
     Tidposter utan pris räknas inte.
   - `resten = divRound(dagar × minuterPerDag × snittpris, 60)`.
   - Finns inget snittpris (ingen tid med pris i år) blir resten 0 med orsaken `no_rate`. Är `minuterPerDag`
     0 blir resten 0 med orsaken `no_hours`. Annars är orsaken `ok`.
-- **Intäkter, prognos** = fakturerat + tid som inte är fakturerad + resten av året.
+- **Intäkter, prognos** = arbetat hittills + resten av året.
 - **Mål:** med Intäktsmål visas `divRound(prognos × 100, mål)` procent.
 
 ### Resultat och skatt
@@ -139,18 +144,18 @@ Ett avsnitt med rubriken "Prognos och mål ÅÅÅÅ" på Översikt, direkt efter
 PROGNOS OCH MÅL 2026
 Intäkter i år, prognos                    1 140 000,00 kr
   Mål 1 200 000,00 kr, 95 %
-  Fakturerat                                412 000,00 kr
-  Tid som inte är fakturerad                 38 000,00 kr
+  Arbetat hittills                          450 000,00 kr
+    varav inte fakturerat                    38 000,00 kr
   Resten av året                            690 000,00 kr
     146 arbetsdagar × 7 h × 900,00 kr per timme
 Kostnader i år                             -160 000,00 kr
 Resultat, prognos                           980 000,00 kr
 Bolagsskatt, prognos                        201 880,00 kr
-  20,6 % av resultatet. Debiterad preliminärskatt för året 180 000,00 kr, skillnad 21 880,00 kr.
+  20,6 % av resultatet. Debiterad preliminärskatt för året 180 000,00 kr. Prognosen är 21 880,00 kr högre än så.
 Beläggning i år                                      78 %
   1 120 h av 1 436 h möjliga sedan 2026-01-05, 8 h per arbetsdag
 Snitt de senaste 4 veckorna                31,5 h per vecka, mål 35 h
-Prognos som bygger på din tid och dina fakturor hittills. Stäm av med Eva om preliminärskatten behöver ändras.
+Prognos som räknar arbetad tid × pris på dagen arbetet gjordes. Stäm av med Eva om preliminärskatten behöver ändras.
 ```
 
 - "Intäkter i år, prognos" är den stora siffran.

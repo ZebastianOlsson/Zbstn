@@ -30,10 +30,11 @@ const goal = (over = {}) => ({ revenueOre: 6000000, weekMinutes: 2100, daysOffLe
 test('utan mål', () => {
   const f = run();
   assert.equal(f.year, 2026);
-  assert.equal(f.invoicedOre, 1600000);
+  assert.equal(f.workedOre, 3600000);
+  assert.equal('invoicedOre' in f, false);
   assert.equal(f.notInvoicedOre, 2000000);
   assert.deepEqual(f.rest, { days: 11, minutesPerDay: 96, hoursFrom: 'recent', rateOre: 100000, ore: 1760000, reason: 'ok' });
-  assert.equal(f.revenueOre, 5360000);
+  assert.equal(f.revenueOre, 3600000 + 1760000);
   assert.equal(f.costOre, 400000);
   assert.equal(f.resultOre, 4960000);
   assert.equal(f.taxOre, 1021760);
@@ -49,7 +50,7 @@ test('med mål', () => {
   assert.equal(f.rest.hoursFrom, 'goal');
   assert.equal(f.rest.ore, 7700000);
   assert.equal(f.goalRevenueOre, 6000000);
-  assert.equal(f.goalPercent, divRound((1600000 + 2000000 + 7700000) * 100, 6000000));
+  assert.equal(f.goalPercent, divRound((3600000 + 7700000) * 100, 6000000));
   assert.equal(f.prelimYearOre, 1200000);
   assert.equal(f.prelimDiffOre, f.taxOre - 1200000);
 });
@@ -73,6 +74,7 @@ test('poster utan pris ger no_rate utan NaN', () => {
   assert.equal(f.rest.rateOre, null);
   assert.equal(f.rest.ore, 0);
   assert.equal(f.notInvoicedOre, 0);
+  assert.equal(f.workedOre, 0);
   assert.ok(!JSON.stringify(f).includes('NaN') && Object.values(f).every((v) => v === null || typeof v === 'object' || Number.isFinite(v)));
 });
 
@@ -86,6 +88,46 @@ test('negativt resultat ger ingen skatt', () => {
   const f = run({ entries: [], invoices: [], expenseRows: expenseRows() });
   assert.ok(f.resultOre < 0);
   assert.equal(f.taxOre, 0);
+});
+
+test('I2: poster efter idag räknas inte', () => {
+  const base = run();
+  const f = run({ entries: [...entries(), entry('2026-12-21', 480, 'unbilled', 500000)] });
+  assert.equal(f.workedOre, base.workedOre);
+  assert.equal(f.notInvoicedOre, base.notInvoicedOre);
+  assert.equal(f.rest.rateOre, base.rest.rateOre);
+  assert.equal(f.revenueOre, base.revenueOre);
+});
+
+test('I1: intäkt räknas på arbetsdatum, fakturor påverkar inte', () => {
+  const base = run();
+  assert.equal(run({ entries: [...entries(), entry('2025-12-20', 480, 'billed')] }).revenueOre, base.revenueOre);
+  const more = [...invoices(), { status: 'issued', invoice_date: '2026-12-05', amount_ex_vat_ore: 900000, vat_ore: 225000, is_credit_note: false, is_credited: false }];
+  assert.equal(run({ invoices: more }).revenueOre, base.revenueOre);
+});
+
+test('T2-1: poster utan pris påverkar inte snittpriset', () => {
+  const f = run({ entries: [entry('2026-03-02', 480, 'billed', 100000), entry('2026-03-03', 480, 'billed', null)] });
+  assert.equal(f.rest.rateOre, 100000);
+});
+
+test('M1: timmar per dag de senaste veckorna delas på arbetsdagar i de fyra veckorna', () => {
+  assert.equal(run().rest.minutesPerDay, 96);
+  // 2027-01-08: veckorna 2026-12-07 .. 2027-01-03, fyra lediga dagar -> 16 arbetsdagar
+  const days = [];
+  for (let d = new Date(Date.UTC(2026, 11, 7)); d <= new Date(Date.UTC(2027, 0, 3)); d = new Date(d.getTime() + 86400000)) {
+    const dow = d.getUTCDay();
+    const iso = d.toISOString().slice(0, 10);
+    if (dow !== 0 && dow !== 6 && !['2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01'].includes(iso)) days.push(entry(iso, 480, 'billed'));
+  }
+  assert.equal(days.length, 16);
+  const f = run({ entries: days, today: '2027-01-08' });
+  assert.equal(f.rest.minutesPerDay, 480);
+});
+
+test('M2: poster utan pris höjer inte timmar per dag', () => {
+  const f = run({ entries: [...entries(), entry('2026-11-11', 480, 'unbilled', null), entry('2026-11-12', 480, 'unbilled', null)] });
+  assert.equal(f.rest.minutesPerDay, 96);
 });
 
 test('occupancy', () => {

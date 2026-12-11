@@ -172,7 +172,7 @@ export async function calendarSection(holder, ctx) {
 }
 
 const FC_TITLE_ID = 'zb-dash-prognos-och-mal';
-const FC_NOTE = 'Prognos som bygger på din tid och dina fakturor hittills. Stäm av med Eva om preliminärskatten behöver ändras.';
+const FC_NOTE = 'Prognos som räknar arbetad tid × pris på dagen arbetet gjordes. Stäm av med Eva om preliminärskatten behöver ändras.';
 const GOALS_MISSING_TAB = 'Skapa fliken Mål i kalkylarket med rubrikerna År, Intäktsmål och Timmar per vecka för att sätta mål.';
 const forecastGeneration = new WeakMap(); // en äldre läsning får inte skriva över en nyare i samma hållare
 
@@ -193,8 +193,10 @@ function drawForecast(ctx, goal) {
   const { entries, invoices, expenseRows, today } = ctx;
   const f = yearForecast({ entries, invoices, expenseRows, goal, today });
   const o = occupancy({ entries, today, goal });
+  const diffText = f.prelimDiffOre === 0 ? 'Prognosen är lika stor.'
+    : `Prognosen är ${formatKronor(Math.abs(f.prelimDiffOre))} ${f.prelimDiffOre > 0 ? 'högre' : 'lägre'} än så.`;
   const taxSubText = '20,6 % av resultatet.' + (f.prelimYearOre === null ? ''
-    : ` Debiterad preliminärskatt för året ${formatKronor(f.prelimYearOre)}, skillnad ${formatKronor(f.prelimDiffOre)}.`);
+    : ` Debiterad preliminärskatt för året ${formatKronor(f.prelimYearOre)}. ${diffText}`);
   const occupancyRow = o.start === null
     ? h('li', { class: 'zb-dash__moneyrow' }, h('span', { class: 'zb-dash__moneylabel' }, 'Ingen tid i år ännu.'))
     : amountRow('Beläggning i år', o.percent === null ? '' : `${o.percent} %`,
@@ -205,8 +207,8 @@ function drawForecast(ctx, goal) {
       h('span', { class: 'zb-dash__value' }, formatKronor(f.revenueOre))),
     f.goalRevenueOre === null ? null : h('p', { class: 'zb-body' }, `Mål ${formatKronor(f.goalRevenueOre)}, ${f.goalPercent} %`),
     h('ul', { class: 'zb-dash__moneyrows' }, [
-      amountRow('Fakturerat', formatKronor(f.invoicedOre)),
-      amountRow('Tid som inte är fakturerad', formatKronor(f.notInvoicedOre)),
+      amountRow('Arbetat hittills', formatKronor(f.workedOre),
+        f.notInvoicedOre > 0 ? `varav inte fakturerat ${formatKronor(f.notInvoicedOre)}` : null),
       amountRow('Resten av året', formatKronor(f.rest.ore), restSub(f.rest)),
       amountRow('Kostnader i år', formatKronor(-f.costOre)),
       amountRow('Resultat, prognos', formatKronor(f.resultOre), null, f.resultOre < 0),

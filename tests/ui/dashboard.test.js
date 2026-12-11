@@ -1136,16 +1136,16 @@ test('Prognos och mål: belopp ur kärnan, mål, preliminärskatt, beläggning o
   const { page } = app;
   await forecastDone(page);
   const { f, o } = expectedForecast();
-  assert.ok(f.goalPercent !== null && f.prelimDiffOre !== null && f.rest.reason === 'ok' && f.rest.ore > 0);
+  assert.ok(f.goalPercent !== null && f.prelimDiffOre !== null && f.rest.reason === 'ok' && f.rest.ore > 0 && f.notInvoicedOre > 0);
   const parts = [
     'Prognos och mål 2026', `Intäkter i år, prognos ${kr(f.revenueOre)}`, `Mål ${kr(f.goalRevenueOre)}, ${f.goalPercent} %`,
-    `Fakturerat ${kr(f.invoicedOre)}`, `Tid som inte är fakturerad ${kr(f.notInvoicedOre)}`, `Resten av året ${kr(f.rest.ore)}`,
+    `Arbetat hittills ${kr(f.workedOre)}`, `varav inte fakturerat ${kr(f.notInvoicedOre)}`, `Resten av året ${kr(f.rest.ore)}`,
     `${f.rest.days} arbetsdagar × ${formatHours(f.rest.minutesPerDay)} × ${kr(f.rest.rateOre)} per timme`,
     `Kostnader i år ${kr(-f.costOre)}`, `Resultat, prognos ${kr(f.resultOre)}`, `Bolagsskatt, prognos ${kr(f.taxOre)}`,
-    `20,6 % av resultatet. Debiterad preliminärskatt för året ${kr(f.prelimYearOre)}, skillnad ${kr(f.prelimDiffOre)}.`,
+    `20,6 % av resultatet. Debiterad preliminärskatt för året ${kr(f.prelimYearOre)}. Prognosen är ${kr(Math.abs(f.prelimDiffOre))} ${f.prelimDiffOre > 0 ? 'högre' : 'lägre'} än så.`,
     `Beläggning i år ${o.percent} %`, `${formatHours(o.workedMinutes)} av ${formatHours(o.possibleMinutes)} möjliga sedan ${o.start}, 8 h per arbetsdag`,
     `Snitt de senaste 4 veckorna ${formatHours(o.recentWeekMinutes)} per vecka, mål ${formatHours(o.goalWeekMinutes)}`,
-    'Prognos som bygger på din tid och dina fakturor hittills. Stäm av med Eva om preliminärskatten behöver ändras.',
+    'Prognos som räknar arbetad tid × pris på dagen arbetet gjordes. Stäm av med Eva om preliminärskatten behöver ändras.',
   ];
   const shown = await forecastText(page);
   let at = 0;
@@ -1180,6 +1180,7 @@ test('Prognos och mål: ingen rad för året ger raden om att lägga till året'
   assert.ok(shown.includes('Lägg till en rad för 2026 i fliken Mål för att sätta mål.'));
   assert.ok(shown.includes(`Intäkter i år, prognos ${kr(expectedForecast({ mal }).f.revenueOre)}`));
   assert.ok(!/Mål [0-9]/.test(shown));
+  assert.ok(shown.includes('(snitt de senaste 4 veckorna)'));
   assert.deepEqual(app.errors, []);
 });
 

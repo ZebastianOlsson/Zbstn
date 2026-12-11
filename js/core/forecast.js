@@ -6,6 +6,7 @@ import { toInvoice, weeklyHours } from './dashboard.js';
 import { CORPORATE_TAX_PERMILLE } from './companyMoney.js';
 import { workdays, MINUTES_PER_WORKDAY } from './workdays.js';
 import { addDays } from './format.js';
+import { weekSunday } from './weeks.js';
 import { divRound } from './math.js';
 
 export const GOALS_HEADERS = ['År'];
@@ -77,32 +78,42 @@ export function goalForYear(rows, year) {
 
 const sum = (items, pick) => items.reduce((total, item) => total + pick(item), 0);
 
-// De fyra hela veckorna före innevarande vecka.
+// De fyra hela veckorna före innevarande vecka: alla minuter (för beläggningen).
 const recentWeeksMinutes = (entries, today) => sum(weeklyHours(entries, today, 5).slice(0, 4), (w) => w.minutes);
+
+// Prissatta minuter per arbetsdag de fyra hela veckorna före innevarande vecka.
+function recentMinutesPerDay(entries, today) {
+  const weeks = weeklyHours(entries, today, 5).slice(0, 4);
+  const from = weeks[0].monday;
+  const to = weekSunday(weeks[3].week);
+  const pricedMinutes = sum(
+    entries.filter((e) => e.rateOre !== null && e.rateOre !== undefined && e.date >= from && e.date <= to),
+    (e) => e.minutes,
+  );
+  const days = workdays(from, to);
+  return days === 0 ? 0 : divRound(pricedMinutes, days);
+}
 
 export function yearForecast({ entries, invoices, expenseRows, goal, today }) {
   const year = Number(today.slice(0, 4));
-  const yearEntries = entries.filter((e) => e.date.startsWith(`${year}-`));
+  const yearEntries = entries.filter((e) => e.date.startsWith(`${year}-`) && e.date <= today);
 
-  const asUnbilled = yearEntries
-    .filter((e) => e.state === 'unbilled' || e.state === 'draft')
-    .map((e) => ({ ...e, state: 'unbilled', rateOre: e.rateOre ?? 0 }));
-  const notInvoicedOre = sum(toInvoice(asUnbilled), (row) => row.amountOre);
+  const valueOf = (list) => sum(toInvoice(list.map((e) => ({ ...e, state: 'unbilled', rateOre: e.rateOre ?? 0 }))), (row) => row.amountOre);
+  const workedOre = valueOf(yearEntries);
+  const notInvoicedOre = valueOf(yearEntries.filter((e) => e.state === 'unbilled' || e.state === 'draft'));
 
   const priced = yearEntries.filter((e) => e.rateOre !== null && e.rateOre !== undefined);
   const pricedMinutes = sum(priced, (e) => e.minutes);
   const rateOre = pricedMinutes > 0 ? divRound(sum(priced, (e) => e.minutes * e.rateOre), pricedMinutes) : null;
 
   const hasGoalHours = goal?.weekMinutes !== null && goal?.weekMinutes !== undefined;
-  const minutesPerDay = hasGoalHours
-    ? divRound(goal.weekMinutes, 5)
-    : divRound(recentWeeksMinutes(entries, today), 20);
+  const minutesPerDay = hasGoalHours ? divRound(goal.weekMinutes, 5) : recentMinutesPerDay(entries, today);
   const days = Math.max(0, workdays(addDays(today, 1), `${year}-12-31`) - (goal?.daysOffLeft ?? 0));
   const reason = rateOre === null ? 'no_rate' : minutesPerDay === 0 ? 'no_hours' : 'ok';
   const restOre = reason === 'ok' ? divRound(days * minutesPerDay * rateOre, 60) : 0;
 
-  const { revenueOre: invoicedOre, costOre } = resultForYear(invoices, expenseRows, String(year));
-  const revenueOre = invoicedOre + notInvoicedOre + restOre;
+  const { costOre } = resultForYear(invoices, expenseRows, String(year));
+  const revenueOre = workedOre + restOre;
   const resultOre = revenueOre - costOre;
   const taxOre = divRound(Math.max(0, resultOre) * CORPORATE_TAX_PERMILLE, 1000);
 
@@ -110,7 +121,7 @@ export function yearForecast({ entries, invoices, expenseRows, goal, today }) {
   const prelimYearOre = goal?.prelimMonthOre === null || goal?.prelimMonthOre === undefined ? null : 12 * goal.prelimMonthOre;
   return {
     year,
-    invoicedOre,
+    workedOre,
     notInvoicedOre,
     rest: { days, minutesPerDay, hoursFrom: hasGoalHours ? 'goal' : 'recent', rateOre, ore: restOre, reason },
     revenueOre,

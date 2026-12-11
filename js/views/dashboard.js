@@ -59,7 +59,7 @@ export async function render(el, { api, google, today }) {
     root.dataset.state = 'ready';
     readCosts(holders, data.invoices, data.entries); // Översikt väntar inte på Google
     readDiary();
-    calendarSection(holders.calendar, { today, api, google });
+    calendarSection(holders.calendar, { today, api, google }).catch((err) => console.error('Kalendern gick inte att visa', err));
   }
 
   /**
@@ -116,7 +116,8 @@ export async function render(el, { api, google, today }) {
       try {
         drawCosts(holders, invoices, result.rows, today);
         moneySection(money, { invoices, expenseRows: result.rows, today, api, google }); // ritar själv, väntas inte på
-        forecastSection(forecast, { entries, invoices, expenseRows: result.rows, today, api, google }); // likadant
+        forecastSection(forecast, { entries, invoices, expenseRows: result.rows, today, api, google })
+          .catch((err) => console.error('Prognosen gick inte att visa', err)); // likadant
       } catch (err) {
         console.error('Kostnaderna gick inte att visa', err);
         result = { status: 'failed' };
