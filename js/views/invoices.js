@@ -104,10 +104,11 @@ async function addDriveLine(box, api, google) {
   if (missing.length === 0 || !box.isConnected) return;
   const text = h('p', { class: 'zb-body zb-invoices__driveline' }, missingText(missing.length));
   const button = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost' }, 'Synka till Drive');
-  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const status = h('p', { class: 'zb-body zb-invoices__drivestatus', role: 'status' });
   const line = h('section', { class: 'zb-invoices__drive', 'aria-label': 'Drive' },
     h('div', { class: 'zb-invoices__drivebar' }, text, button), status);
   box.querySelector('.zb-invoices__filters').after(line);
+  google.preload(); // så att Googles fönster kan öppnas direkt i klicket
 
   button.addEventListener('click', async () => {
     clearError(line);

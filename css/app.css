@@ -603,6 +603,8 @@ a { color: var(--zb-green); }
 .zb-invoices__drive { display: grid; gap: 0.5rem; }
 .zb-invoices__drivebar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .zb-invoices__driveline { margin: 0; }
+.zb-invoices__drivestatus { margin: 0; color: var(--zb-text-muted); }
+.zb-invoices__drivestatus:empty { display: none; }
 .zb-invoices__empty { margin: 0; color: var(--zb-text-muted); }
 .zb-invoices__paid { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
 .zb-invoices__paidline,

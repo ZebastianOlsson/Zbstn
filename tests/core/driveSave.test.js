@@ -4,6 +4,7 @@ import {
   readDriveTargets, missingInvoices, saveInvoiceToDrive, syncInvoices, saveBackupToDrive, backupJson,
 } from '../../js/driveSave.js';
 import { GoogleError } from '../../js/google.js';
+import { ApiError } from '../../js/api.js';
 
 const PDF = new Uint8Array([37, 80, 68, 70]);
 const FILE_ID = 'F1le_Id-0123456789';
@@ -17,13 +18,13 @@ const INVOICES = {
 };
 
 /** En påhittad api som spelar in skrivande anrop. saved = id:n som redan har en rad i invoice_drive_files. */
-function fakeApi({ saved = [], tables = {}, failSelect = false } = {}) {
+function fakeApi({ saved = [], tables = {}, failSelect = false, selectAllError = {} } = {}) {
   const calls = [];
   return {
     calls,
     session: () => ({ userId: 'user-1' }),
     async select(table, query) {
-      if (failSelect) throw new Error('column does not exist');
+      if (failSelect) throw failSelect === true ? new ApiError('fel', { status: 400, code: '42703' }) : failSelect;
       if (table === 'invoice_drive_files') return saved.map((invoice_id) => ({ invoice_id }));
       if (table === 'invoices') {
         const m = /id=eq\.(\d+)/.exec(query);
@@ -38,7 +39,11 @@ function fakeApi({ saved = [], tables = {}, failSelect = false } = {}) {
       if (table === 'company_settings' && failSelect === false && tables.settingsRow) return [tables.settingsRow];
       return [];
     },
-    async selectAll(table) { return tables[table] ?? []; },
+    async selectAll(table, query) {
+      if (selectAllError[table]) throw selectAllError[table];
+      if (table === 'invoices' || table === 'invoice_drive_files') return this.select(table, query);
+      return tables[table] ?? [];
+    },
     async signedUrl(bucket, path, seconds) { calls.push(['signedUrl', bucket, path, seconds]); return `https://example.test/${path}`; },
     async insert(table, row) { calls.push(['insert', table, row]); return [row]; },
     async upsert(table, row) { calls.push(['upsert', table, row]); return [row]; },
@@ -92,7 +97,10 @@ test('syncInvoices: stoppar vid första felet och behåller det sparade', async 
   const api = fakeApi();
   const google = fakeGoogle({ failOn: ['Faktura-7.pdf'] });
   // Ordning efter nummer: 6 (id 2), 7 (id 1, fel), 8 (id 3).
-  await assert.rejects(syncInvoices(api, google, FOLDER_ID, deps), { code: 'folder_missing' });
+  await assert.rejects(syncInvoices(api, google, FOLDER_ID, deps), {
+    code: 'folder_missing',
+    message: 'Faktura 7 kunde inte sparas i Drive: Mappen hittades inte i Drive. Välj mappen igen i Inställningar.',
+  });
   assert.equal(api.calls.filter(([k]) => k === 'insert').length, 1);
   assert.deepEqual(google.calls.map(([, f]) => f.name), ['Faktura-6.pdf']);
 });
@@ -147,6 +155,23 @@ test('readDriveTargets: null när kolumnerna saknas', async () => {
   } finally {
     console.error = original;
   }
+});
+
+test('readDriveTargets: andra fel än saknad kolumn kastas vidare', async () => {
+  const network = new ApiError('Nätverket svarar inte.');
+  await assert.rejects(readDriveTargets(fakeApi({ failSelect: network })), (err) => err === network);
+  const server = new ApiError('fel', { status: 500, code: null });
+  await assert.rejects(readDriveTargets(fakeApi({ failSelect: server })), (err) => err === server);
+});
+
+test('backupJson: invoice_drive_files hoppas över när tabellen saknas, andra fel kastas', async () => {
+  const missing = new ApiError('fel', { status: 404, code: 'PGRST205' });
+  const parsed = JSON.parse(await backupJson(fakeApi({ tables: { customers: [{ id: 1 }] }, selectAllError: { invoice_drive_files: missing } }), 'x'));
+  assert.deepEqual(parsed.tables.customers, [{ id: 1 }]);
+  assert.equal('invoice_drive_files' in parsed.tables, false);
+  const other = new ApiError('Nätverket svarar inte.');
+  await assert.rejects(backupJson(fakeApi({ selectAllError: { invoice_drive_files: other } }), 'x'), (err) => err === other);
+  await assert.rejects(backupJson(fakeApi({ selectAllError: { customers: missing } }), 'x'), (err) => err === missing);
 });
 
 test('readDriveTargets: saknade värden blir null', async () => {

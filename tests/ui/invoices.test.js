@@ -1263,9 +1263,28 @@ test('fakturor: synk som stoppar halvvägs', async (t) => {
   await connectDrive(app, '.zb-invoices[data-state="ready"]');
   const { page } = app;
   await driveLine(page).getByRole('button', { name: 'Synka till Drive' }).click();
-  await page.locator('.zb-invoices__drive .zb-error').getByText(/Mappen hittades inte i Drive/).waitFor();
+  await page.locator('.zb-invoices__drive .zb-error')
+    .getByText('Faktura 8 kunde inte sparas i Drive: Mappen hittades inte i Drive. Välj mappen igen i Inställningar.').waitFor();
   await driveLine(page).getByText('1 faktura finns inte i Drive').waitFor();
   assert.equal(driveWrites(app).length, 1);
+});
+
+test('fakturor: ett tillfälligt fel när mapparna läses ger ingen synkrad och ritar listan', async (t) => {
+  const app = await open(t, { ...TWO_ISSUED, hash: '#/fakturor', ready: '.zb-invoices[data-state="ready"]' });
+  await app.page.route('**/rest/v1/company_settings?select=invoices_folder_id*', (route) => route.abort('failed'));
+  await app.page.reload();
+  await app.page.locator('.zb-invoices__table').waitFor();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await app.page.locator('.zb-invoices__drive').count(), 0);
+});
+
+test('utfärda: ett tillfälligt fel när mapparna läses stoppar inte utfärdandet och visar Drive-meddelandet', async (t) => {
+  const app = await openDraft(t, { driveFolder: FOLDER });
+  await connectDrive(app, '.zb-invoice[data-state="ready"]');
+  await app.page.route('**/rest/v1/company_settings?select=invoices_folder_id*', (route) => route.abort('failed'));
+  await issueDraft(app);
+  await app.page.getByText(DRIVE_MESSAGE).waitFor();
+  assert.deepEqual(uploads(app), []);
 });
 
 test('fakturor: utan 04 ritas listan som vanligt', async (t) => {

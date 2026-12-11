@@ -2,12 +2,11 @@
 
 Appen läser kostnaderna i kalkylarkets flik **Kostnader**, dagboken i fliken **Dagbok** och kvittona i kvittomappen direkt från din Google Drive. För det behöver appen ett eget inloggnings-id hos Google (ett OAuth-klient-id). Du gör inställningen en gång. Den tar ungefär tio minuter.
 
-Appen får bara läsa. Behörigheterna är:
+Appen läser kalkylarket och kvittomappen, och kan skapa nya filer i de mappar du väljer (se avsnittet "Spara fakturor och säkerhetskopior i Drive" nedan). Appens kod ändrar eller raderar aldrig något som redan finns i din Drive. Behörigheterna är:
 
 - `https://www.googleapis.com/auth/spreadsheets.readonly`: läsa kalkylark.
 - `https://www.googleapis.com/auth/drive.metadata.readonly`: se namn och länkar för filerna i Drive, inte deras innehåll.
-
-Appen kan alltså inte ändra, flytta eller radera något i din Drive. (Om du också vill att appen sparar fakturor och säkerhetskopior i Drive, se avsnittet "Spara fakturor och säkerhetskopior i Drive" nedan.)
+- `https://www.googleapis.com/auth/drive.file`: komma åt de mappar du väljer i appen och filer som appen själv skapar. Appen använder den bara för att skapa nya filer. Den läggs till i steg 3 i avsnittet om att spara i Drive.
 
 ## 1. Skapa ett projekt
 
@@ -60,7 +59,7 @@ När ändringen är publicerad visar Inställningar knappen **Anslut Drive** i s
 
 1. Välj **Anslut Drive**. Googles inloggningsfönster öppnas.
 2. Första gången visar Google varningen **"Google har inte verifierat appen"** (Google hasn't verified this app). Det är väntat för en personlig app i läget Testing. Välj **Fortsätt** (Continue) för att gå vidare.
-3. Godkänn att appen får läsa kalkylark och se filerna i Drive. Kryssa i båda rutorna om Google frågar per behörighet.
+3. Godkänn alla tre behörigheterna: läsa kalkylark, se filerna i Drive och skapa filer i mapparna du väljer. Kryssa i alla rutor om Google frågar per behörighet.
 
 Anslutningen gäller i ungefär en timme och bara i den fliken. Därefter visar appen **Anslut Drive** igen. Appen sparar ingen inloggning hos Google mellan gångerna.
 
@@ -86,7 +85,7 @@ Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` el
 
 ## Spara fakturor och säkerhetskopior i Drive
 
-Appen kan också lägga nya filer i din Drive: varje utfärdad faktura som PDF (och varje kreditfaktura) i en fakturamapp, och säkerhetskopian som en JSON-fil i en egen mapp. För det behöver appen behörigheten `https://www.googleapis.com/auth/drive.file`. Den betyder att appen bara kan skapa filer i de mappar du själv väljer. Den kan inte ändra eller radera något, inte ens filerna den själv har skapat.
+Appen kan också lägga nya filer i din Drive: varje utfärdad faktura som PDF (och varje kreditfaktura) i en fakturamapp, och säkerhetskopian som en JSON-fil i en egen mapp. För det behöver appen behörigheten `https://www.googleapis.com/auth/drive.file`. Den ger appen åtkomst bara till de mappar du själv väljer i appen och till filer som appen skapar, inte till resten av din Drive. Appen använder den bara för att skapa nya filer: dess kod ändrar eller raderar aldrig något i Drive.
 
 Appen lägger alltid till en ny fil. En faktura som du har lagt i mappen för hand blir därför dubbel när appen sparar den. Lägg inte fakturorna dit själv.
 
@@ -100,13 +99,13 @@ Gör så här en gång:
    Spara. Kopiera nyckeln, men lägg den aldrig i repot.
 3. **Lägg till behörigheten.** Gå till **Google Auth Platform** (äldre namn: **OAuth consent screen**) → **Data access** → **Add or remove scopes**. Lägg till `https://www.googleapis.com/auth/drive.file` och spara.
 4. **Uppdatera databasen.** Öppna SQL Editor i Supabase och kör `supabase/04_drive_spara.sql` (New query, klistra in hela filen, Run).
-5. **Ställ in appen.** Öppna **Inställningar**, klistra in API-nyckeln och välj **Spara nyckeln**. Välj **Anslut Drive** igen och godkänn den nya behörigheten. Välj sedan **Välj mapp** för både fakturamappen och säkerhetskopiemappen.
+5. **Ställ in appen.** Öppna **Inställningar**, klistra in API-nyckeln och välj **Spara nyckeln**. Har du redan anslutit Drive tidigare gäller den gamla anslutningen utan den nya behörigheten, och knappen **Anslut Drive** visas inte så länge den är giltig. Välj därför först **Koppla från** under Google Drive och sedan **Anslut Drive**, och godkänn alla tre behörigheterna i Googles fönster. Välj sedan **Välj mapp** för både fakturamappen och säkerhetskopiemappen.
 
 När det är gjort sparas varje faktura i fakturamappen när du utfärdar eller krediterar den, så länge Drive är anslutet. Saknas några fakturor i Drive visas en rad **Synka till Drive** högst upp på sidan Fakturor. Säkerhetskopian sparar du med **Spara i Drive** under Säkerhetskopia i Inställningar.
 
 ## Om något inte fungerar
 
-- **"Google nekade åtkomst"**: anslut igen och godkänn båda behörigheterna. Kontrollera att ditt konto finns bland testanvändarna.
+- **"Google nekade åtkomst"**: välj **Koppla från** och sedan **Anslut Drive**, och godkänn alla tre behörigheterna (kryssa i alla rutor om Google frågar per behörighet). Kontrollera att ditt konto finns bland testanvändarna.
 - **Inloggningsfönstret säger att adressen inte är tillåten** (origin mismatch): kontrollera att `https://zebastianolsson.github.io` står exakt så under Authorized JavaScript origins. Ändringen kan ta några minuter att slå igenom.
 - **"Arket eller mappen hittades inte"**: kontrollera länkarna under Inställningar och att de pekar på filer som ditt konto kan öppna.
 - **Fönstret öppnas inte**: tillåt popup-fönster för appens adress i webbläsaren.

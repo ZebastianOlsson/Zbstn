@@ -317,9 +317,10 @@ function driveCard(api, google, unsaved, values, targets, onBackupFolder) {
   const section = (...parts) => h('section', { class: 'zb-card zb-settings__card', 'aria-labelledby': 'installningar-drive-rubrik' },
     h('h2', { class: 'zb-h3', id: 'installningar-drive-rubrik' }, 'Google Drive'),
     h('p', { class: 'zb-body' },
-      'Appen läser kostnaderna i kalkylarkets flik Kostnader och kvittona i kvittomappen. Den kan bara läsa, aldrig ändra något i din Drive.'),
+      'Appen läser kostnaderna i kalkylarkets flik Kostnader och kvittona i kvittomappen, och kan skapa nya filer i de mappar du väljer. Appen ändrar eller raderar aldrig något i din Drive.'),
     connection, ...parts);
   showConnection();
+  if (google.isConfigured()) google.preload(); // också när Drive redan är ansluten: token kan gå ut medan sidan är öppen
   const savePart = targets
     ? driveTargetsPart(api, google, unsaved, targets, onBackupFolder, () => showConnection())
     : h('p', { class: 'zb-body zb-settings__note' }, SPARA_NOT_INSTALLED);
@@ -430,7 +431,6 @@ function driveTargetsPart(api, google, unsaved, targets, onBackupFolder, showCon
           return folder;
         }, 'Väljer…');
       } catch (err) {
-        show();
         return void showError(folders, err instanceof GoogleError ? err.message : errorText(err));
       }
       if (!picked) return show(); // avbrutet

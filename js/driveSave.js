@@ -11,9 +11,15 @@ const MAX_BACKUP_BYTES = 5_242_880;
 // Stabil sortering för sidhämtningen; company_settings saknar id.
 const ORDER = { company_settings: 'owner_id', invoice_drive_files: 'invoice_id' };
 
+/** Databasfilen 04 har inte körts: kolumnen eller tabellen finns inte (PostgREST 404 eller Postgres 42703/42P01). */
+function isMissingSchema(err) {
+  return err instanceof ApiError
+    && (err.status === 404 || ['42703', '42P01', 'PGRST204', 'PGRST205'].includes(err.code));
+}
+
 /**
  * Mapparna och API-nyckeln från company_settings, eller null när kolumnerna saknas (databasfilen 04 har inte körts).
- * Ett värde som saknas är null.
+ * Ett värde som saknas är null. Andra fel (t.ex. nätfel) kastas vidare.
  */
 export async function readDriveTargets(api) {
   let row;
@@ -21,7 +27,8 @@ export async function readDriveTargets(api) {
     [row] = await api.select('company_settings',
       'select=invoices_folder_id,invoices_folder_name,backups_folder_id,backups_folder_name,google_api_key');
   } catch (err) {
-    console.error('Drive-inställningarna kunde inte läsas', err);
+    if (!isMissingSchema(err)) throw err;
+    console.error('Drive-inställningarna saknas i databasen (04 är inte körd)', err);
     return null;
   }
   return {
@@ -36,8 +43,8 @@ export async function readDriveTargets(api) {
 /** Utfärdade fakturor (inte utkast) utan rad i invoice_drive_files, sorterade på nummer. */
 export async function missingInvoices(api) {
   const [invoices, saved] = await Promise.all([
-    api.select('invoices', 'select=id,number,is_credit_note,status&status=neq.draft&order=number'),
-    api.select('invoice_drive_files', 'select=invoice_id'),
+    api.selectAll('invoices', 'select=id,number,is_credit_note,status&status=neq.draft&order=number'),
+    api.selectAll('invoice_drive_files', 'select=invoice_id&order=invoice_id'),
   ]);
   const done = new Set(saved.map((r) => r.invoice_id));
   return invoices.filter((inv) => !done.has(inv.id));
@@ -69,7 +76,15 @@ export async function saveInvoiceToDrive(api, google, invoiceId, folderId, { ren
 export async function syncInvoices(api, google, folderId, deps) {
   let saved = 0;
   for (const inv of await missingInvoices(api)) {
-    await saveInvoiceToDrive(api, google, inv.id, folderId, deps);
+    try {
+      await saveInvoiceToDrive(api, google, inv.id, folderId, deps);
+    } catch (err) {
+      // Namnger fakturan, så att ägaren ser vilken som stoppar synken.
+      const reason = err instanceof ApiError || err instanceof GoogleError ? err.message : MESSAGES.generic;
+      if (!(err instanceof ApiError || err instanceof GoogleError)) console.error(err);
+      throw new ApiError(`${inv.is_credit_note ? 'Kreditfaktura' : 'Faktura'} ${inv.number} kunde inte sparas i Drive: ${reason}`,
+        { status: err.status ?? 0, code: err.code ?? null });
+    }
     saved += 1;
   }
   return saved;
@@ -78,7 +93,15 @@ export async function syncInvoices(api, google, folderId, deps) {
 /** Hela databasen som JSON-text; samma innehåll för nedladdning och Drive. Misslyckas något anrop kastas felet. */
 export async function backupJson(api, nowIso) {
   const tables = {};
-  for (const name of BACKUP_TABLES) tables[name] = await api.selectAll(name, `select=*&order=${ORDER[name] ?? 'id'}`);
+  for (const name of BACKUP_TABLES) {
+    try {
+      tables[name] = await api.selectAll(name, `select=*&order=${ORDER[name] ?? 'id'}`);
+    } catch (err) {
+      // Före 04 finns invoice_drive_files inte; kopian av allt annat ska ändå gå att ta.
+      if (name === 'invoice_drive_files' && isMissingSchema(err)) continue;
+      throw err;
+    }
+  }
   return JSON.stringify(buildBackup(tables, nowIso), null, 2);
 }
 

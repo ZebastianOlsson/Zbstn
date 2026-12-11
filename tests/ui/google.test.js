@@ -101,7 +101,7 @@ test('connect anropar requestAccessToken direkt när skriptet redan är laddat',
 });
 
 test('stängt eller blockerat fönster ger popup; nekat godkännande och för få behörigheter ger denied', async () => {
-  const denied = ['denied', 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.'];
+  const denied = ['denied', 'Google nekade åtkomst. Anslut Drive igen och godkänn alla tre behörigheterna.'];
   const popup = ['popup', 'Google-fönstret stängdes eller blockerades. Försök igen.'];
   const cases = [
     [(config) => config.error_callback({ type: 'popup_closed' }), popup],
@@ -206,7 +206,7 @@ test('401 ger expired och tar bort token; 403 denied; 404 not_found; 400 Unable 
   const parseError = { error: { code: 400, message: "Unable to parse range: 'Kostnader'!A:Z", status: 'INVALID_ARGUMENT' } };
   const cases = [
     [() => json(401, { error: { code: 401 } }), 'expired', 'Anslut Drive igen.'],
-    [() => json(403, { error: { code: 403 } }), 'denied', 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.'],
+    [() => json(403, { error: { code: 403 } }), 'denied', 'Google nekade åtkomst. Anslut Drive igen och godkänn alla tre behörigheterna.'],
     [() => json(404, { error: { code: 404 } }), 'not_found', 'Arket eller mappen hittades inte. Kontrollera länkarna i Inställningar.'],
     [() => json(400, parseError), 'missing_tab', 'Fliken Kostnader finns inte i arket.'],
     [() => { throw new TypeError('Failed to fetch'); }, 'unreachable', 'Det gick inte att nå Google Drive.'],
@@ -333,6 +333,7 @@ test('createFile: felkoder', async (t) => {
     [() => forbidden('storageQuotaExceeded'), 'drive_full', false],
     [() => forbidden('userRateLimitExceeded'), 'unreachable', false],
     [() => forbidden('rateLimitExceeded'), 'unreachable', false],
+    [() => forbidden('dailyLimitExceeded'), 'unreachable', false],
     [() => json(413, {}), 'unreachable', false],
     [() => json(500, {}), 'unreachable', false],
     [() => { throw new TypeError('Failed to fetch'); }, 'unreachable', false],
@@ -445,6 +446,20 @@ test('pickFolder: avbruten ger null', async () => {
   const picker = fakePicker((s) => s.callback({ action: 'cancel' }));
   const { google } = setup({ loadPicker: pickerLoader(picker) });
   assert.equal(await google.pickFolder(API_KEY), null);
+});
+
+test('pickFolder: picked utan mapp och okända händelser ger null, loaded väntar på svaret', async () => {
+  for (const action of ['picked', 'somethingElse', undefined]) {
+    const picker = fakePicker((s) => s.callback({ action, docs: [] }));
+    const { google } = setup({ loadPicker: pickerLoader(picker) });
+    assert.equal(await google.pickFolder(API_KEY), null, String(action));
+  }
+  const picker = fakePicker((s) => {
+    s.callback({ action: 'loaded' });
+    s.callback({ action: 'picked', docs: [{ id: FOLDER, name: 'Fakturor' }] });
+  });
+  const { google } = setup({ loadPicker: pickerLoader(picker) });
+  assert.deepEqual(await google.pickFolder(API_KEY), { id: FOLDER, name: 'Fakturor' });
 });
 
 test('pickFolder: öppnar väljaren direkt i klicket när skriptet redan är laddat', async () => {

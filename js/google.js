@@ -20,12 +20,13 @@ const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const GOOGLE_TYPE_PREFIX = 'application/vnd.google-apps.';
 const MAX_DEPTH = 5; // undermappar som läses under kvittomappen
 const MARGIN_MS = 60_000; // en token som går ut inom en minut räknas som utgången
+const PICKER_LOAD_TIMEOUT_MS = 15_000;
 const POPUP_ERRORS = new Set(['popup_closed', 'popup_failed_to_open']);
 
 const MESSAGES = {
   not_connected: 'Anslut Drive för att se kostnader.',
   expired: 'Anslut Drive igen.',
-  denied: 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.',
+  denied: 'Google nekade åtkomst. Anslut Drive igen och godkänn alla tre behörigheterna.',
   popup: 'Google-fönstret stängdes eller blockerades. Försök igen.',
   not_found: 'Arket eller mappen hittades inte. Kontrollera länkarna i Inställningar.',
   missing_tab: 'Fliken Kostnader finns inte i arket.',
@@ -78,6 +79,8 @@ function loadPickerScript() {
           ? resolve(window.google.picker)
           : reject(new Error('Googles mappväljare saknas'))),
         onerror: () => reject(new Error('Googles mappväljare gick inte att ladda')),
+        timeout: PICKER_LOAD_TIMEOUT_MS,
+        ontimeout: () => reject(new Error('Googles mappväljare tog för lång tid att ladda')),
       });
     };
     script.onerror = () => {
@@ -290,7 +293,7 @@ export function createGoogle({
     if (status === 403) {
       const reason = String(body?.error?.errors?.[0]?.reason ?? '');
       if (reason === 'storageQuotaExceeded') return new GoogleError('drive_full');
-      if (/ratelimit/i.test(reason)) return new GoogleError('unreachable');
+      if (/limit/i.test(reason)) return new GoogleError('unreachable');
       storage.removeItem(STORAGE_KEY);
       return new GoogleError('expired');
     }
@@ -359,11 +362,10 @@ export function createGoogle({
         .setAppId(String(clientId).split('-')[0])
         .setLocale('sv')
         .setCallback((data) => {
-          if (data?.action === loaded.Action.PICKED && data.docs?.[0]) {
-            resolve({ id: data.docs[0].id, name: data.docs[0].name });
-          } else if (data?.action === loaded.Action.CANCEL) {
-            resolve(null);
-          }
+          if (data?.action === 'loaded') return; // väljaren är ritad; svaret kommer med picked eller cancel
+          resolve(data?.action === loaded.Action.PICKED && data.docs?.[0]
+            ? { id: data.docs[0].id, name: data.docs[0].name }
+            : null);
         })
         .build()
         .setVisible(true);

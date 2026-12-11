@@ -164,6 +164,26 @@ test('säkerhetskopian innehåller alla tabeller och alla sidor', async (t) => {
   assert.deepEqual(app.errors, []);
 });
 
+test('säkerhetskopian kan laddas ned före 04 (invoice_drive_files saknas)', async (t) => {
+  const extra = [
+    { path: /^\/rest\/v1\/invoice_drive_files/, reply: () => ({ status: 404, json: { code: 'PGRST205', message: 'relation does not exist' } }) },
+    ...tableRoutes(),
+  ];
+  const app = await openSettings(t, {
+    settings: { default_hourly_rate_ore: 100000, last_backup_at: OLD }, extra,
+    upsert: () => ({ status: 201, json: [{}] }),
+  });
+  const { page } = app;
+  const downloading = page.waitForEvent('download');
+  await backupCard(page).getByRole('button', { name: 'Ladda ned säkerhetskopia' }).click();
+  const download = await downloading;
+  const file = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.equal('invoice_drive_files' in file.tables, false);
+  assert.equal(file.tables.customers.length, 1);
+  await backupCard(page).getByText('Senaste kopian: 2026-12-03').waitFor();
+  assert.deepEqual(writes(app).map((w) => w.body), [{ last_backup_at: NOW_ISO }]);
+});
+
 test('misslyckad hämtning laddar inte ned något och sparar inget datum', async (t) => {
   const app = await openSettings(t, {
     settings: { default_hourly_rate_ore: 100000, last_backup_at: FRESH }, extra: tableRoutes({ fail: true }),
@@ -449,7 +469,7 @@ const FOLDER_LINK = `https://drive.google.com/drive/u/0/folders/${FOLDER_ID}`;
 const NOT_DRIVE = 'Det ser inte ut som en länk till Google Drive.';
 const FOLDER_IN_SHEET = 'Det här är en länk till en mapp, inte ett kalkylark.';
 const SHEET_IN_FOLDER = 'Det här är en länk till ett kalkylark, inte en mapp.';
-const DENIED = 'Google nekade åtkomst. Anslut Drive igen och godkänn läsning.';
+const DENIED = 'Google nekade åtkomst. Anslut Drive igen och godkänn alla tre behörigheterna.';
 const POPUP = 'Google-fönstret stängdes eller blockerades. Försök igen.';
 const GUIDE = 'https://github.com/ZebastianOlsson/Zbstn/blob/main/docs/google-drive.md';
 const SCOPES = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly '
@@ -625,13 +645,13 @@ test('inställningar: Koppla från efter omladdning återkallar token hos Google
   await page.reload();
   const card = driveCard(page);
   await card.getByRole('button', { name: 'Koppla från' }).waitFor();
-  const loadsBefore = app.google.requests.filter((r) => r.path === '/gsi/client').length;
   await card.getByRole('button', { name: 'Koppla från' }).click();
   await card.getByRole('button', { name: 'Anslut Drive' }).waitFor();
   assert.equal(await storedGoogle(page), null);
   await waitUntil(() => revokes(app).length === 1);
   assert.equal(new URL(revokes(app)[0].url).searchParams.get('token'), 'test-google-token');
-  assert.equal(app.google.requests.filter((r) => r.path === '/gsi/client').length, loadsBefore + 1);
+  // Skriptet förladdas när sidan ritas (en gång per sidladdning), så att återkallelsen inte väntar på det.
+  assert.equal(app.google.requests.filter((r) => r.path === '/gsi/client').length, 2);
   assert.deepEqual(app.errors, []);
 });
 
