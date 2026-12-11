@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { openApp } from './harness.js';
+import { FAKE_GOOGLE_TOKEN } from './google.js';
 
 const NOW = '2026-12-03T10:00:00Z';
 const NOW_ISO = '2026-12-03T10:00:00.000Z';
@@ -24,12 +25,13 @@ const writes = (app) => app.requests.filter((r) => r.method !== 'GET');
  * google och googleClientId går vidare till openApp.
  */
 async function open(t, {
-  settings = null, extra = [], upsert, hash = '#/installningar', google, googleClientId, driveSelect,
+  settings = null, extra = [], upsert, hash = '#/installningar', google, googleClientId, driveSelect, targetsSelect,
 } = {}) {
   const app = await openApp({
     hash, now: NOW, google, googleClientId,
     routes: [
       driveSelect && { path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/, reply: driveSelect },
+      targetsSelect && { path: /^\/rest\/v1\/company_settings\?select=invoices_folder_id,/, reply: targetsSelect },
       { path: /^\/rest\/v1\/company_settings/, reply: () => ({ json: settings ? [settings] : [] }) },
       upsert && { method: 'POST', path: /^\/rest\/v1\/company_settings/, reply: upsert },
       ...extra,
@@ -664,4 +666,184 @@ test('inställningar: utan klient-id visas att Google-inloggningen inte är inst
   // Länkarna går ändå att spara.
   assert.equal(await card.getByLabel('Länk till kalkylarket').isEnabled(), true);
   assert.deepEqual(app.google.requests, []);
+});
+
+// ---- Spara i Drive: API-nyckel, mappar och säkerhetskopia i Drive ----
+
+const API_KEY = 'AIzaTEST_fake-key_0123456789';
+const BACKUP_FOLDER_ID = 'Bkup_Id-0123456789';
+const DRIVE_SAVED = { default_hourly_rate_ore: 100000, last_backup_at: FRESH };
+const folderRow = (page, name) => driveCard(page).getByRole('group', { name });
+const posted = (app) => writes(app).map((w) => w.body);
+const uploads = (app) => app.google.requests.filter((r) => r.path.startsWith('/upload/drive/v3/files'));
+const tokenRequests = (app) => app.google.requests.filter((r) => r.path.startsWith('/fake/token'));
+
+/** Som openSettings, men med en Drive-token som läggs in av ett startskript när connected är sant. */
+async function openDrive(t, { connected = true, ...options } = {}) {
+  const app = await openSettings(t, { upsert: echo, ...options });
+  if (connected) {
+    await app.page.context().addInitScript(([token, expiresAt]) => {
+      if (sessionStorage.getItem('zb.seeded')) return;
+      sessionStorage.setItem('zb.seeded', '1');
+      sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt }));
+    }, [FAKE_GOOGLE_TOKEN, new Date(NOW).getTime() + 3600_000]);
+    await app.page.reload();
+    await app.page.getByRole('heading', { name: 'Inställningar' }).waitFor();
+    await driveCard(app.page).getByRole('button', { name: 'Koppla från' }).waitFor();
+    app.requests.length = 0;
+  }
+  return app;
+}
+
+test('drive: API-nyckeln sparas', async (t) => {
+  const app = await openDrive(t, { connected: false });
+  const card = driveCard(app.page);
+  await card.getByLabel('API-nyckel för mappväljaren').fill(` ${API_KEY} `);
+  await card.getByRole('button', { name: 'Spara nyckeln' }).click();
+  await card.getByText('API-nyckeln är sparad.').waitFor();
+  assert.deepEqual(posted(app), [{ google_api_key: API_KEY }]);
+  assert.deepEqual(app.errors, []);
+});
+
+test('drive: en ogiltig API-nyckel sparas inte', async (t) => {
+  const app = await openDrive(t, { connected: false });
+  const card = driveCard(app.page);
+  await card.getByLabel('API-nyckel för mappväljaren').fill('kort');
+  await card.getByRole('button', { name: 'Spara nyckeln' }).click();
+  await card.getByText('Det ser inte ut som en API-nyckel.').waitFor();
+  assert.deepEqual(writes(app), []);
+});
+
+test('drive: osparad API-nyckel frågar innan sidan lämnas', async (t) => {
+  const app = await openDrive(t, { connected: false });
+  const { page } = app;
+  await driveCard(page).getByLabel('API-nyckel för mappväljaren').fill(API_KEY);
+  await page.getByRole('link', { name: 'Kunder' }).click();
+  await page.getByText('Du har osparade ändringar. Lämna sidan ändå?').waitFor();
+  await page.getByRole('button', { name: 'Stanna' }).click();
+  assert.equal(await driveCard(page).getByLabel('API-nyckel för mappväljaren').inputValue(), API_KEY);
+});
+
+test('drive: välj fakturamapp sparar id och namn', async (t) => {
+  const app = await openDrive(t, { settings: { ...DRIVE_SAVED, google_api_key: API_KEY } });
+  const row = folderRow(app.page, 'Fakturamapp');
+  await row.getByText('Ingen mapp vald').waitFor();
+  await row.getByRole('button', { name: 'Välj mapp' }).click();
+  await driveCard(app.page).getByText('Fakturamappen är vald.').waitFor();
+  assert.deepEqual(posted(app), [{ invoices_folder_id: FOLDER_ID, invoices_folder_name: 'Fakturor' }]);
+  const link = row.getByRole('link', { name: 'Fakturor' });
+  assert.equal(await link.getAttribute('href'), `https://drive.google.com/drive/folders/${FOLDER_ID}`);
+  await row.getByRole('button', { name: 'Byt mapp' }).waitFor();
+  assert.equal(await folderRow(app.page, 'Säkerhetskopiemapp').getByRole('button', { name: 'Välj mapp' }).count(), 1);
+  assert.equal(tokenRequests(app).length, 0); // redan ansluten
+  assert.deepEqual(app.errors, []);
+});
+
+test('drive: välj mapp ansluter Drive först när det behövs', async (t) => {
+  const app = await openDrive(t, { connected: false, settings: { ...DRIVE_SAVED, google_api_key: API_KEY } });
+  await folderRow(app.page, 'Säkerhetskopiemapp').getByRole('button', { name: 'Välj mapp' }).click();
+  await driveCard(app.page).getByText('Säkerhetskopiemappen är vald.').waitFor();
+  assert.equal(tokenRequests(app).length, 1);
+  assert.deepEqual(posted(app), [{ backups_folder_id: FOLDER_ID, backups_folder_name: 'Fakturor' }]);
+});
+
+test('drive: avbruten väljare sparar inget', async (t) => {
+  const app = await openDrive(t, { settings: { ...DRIVE_SAVED, google_api_key: API_KEY }, google: { picker: null } });
+  const row = folderRow(app.page, 'Fakturamapp');
+  await row.getByRole('button', { name: 'Välj mapp' }).click();
+  await waitUntil(() => app.google.requests.some((r) => r.path === '/fake/picker'));
+  await row.getByRole('button', { name: 'Välj mapp' }).and(app.page.locator(':enabled')).waitFor();
+  assert.deepEqual(writes(app), []);
+  assert.equal(await row.getByText('Ingen mapp vald').count(), 1);
+});
+
+test('drive: utan nyckel visas Lägg in API-nyckeln först.', async (t) => {
+  const app = await openDrive(t, { connected: false, settings: DRIVE_SAVED });
+  await folderRow(app.page, 'Fakturamapp').getByRole('button', { name: 'Välj mapp' }).click();
+  await driveCard(app.page).getByText('Lägg in API-nyckeln först.').waitFor();
+  assert.equal(tokenRequests(app).length, 0);
+  assert.deepEqual(writes(app), []);
+});
+
+test('drive: utan 04 visas texten om 04_drive_spara.sql', async (t) => {
+  const app = await openDrive(t, {
+    settings: DRIVE_SAVED, extra: tableRoutes(),
+    targetsSelect: () => ({ status: 400, json: { code: '42703', message: 'column company_settings.invoices_folder_id does not exist' } }),
+  });
+  const card = driveCard(app.page);
+  await card.getByText('Kör supabase/04_drive_spara.sql i Supabase för att kunna spara i Drive.').waitFor();
+  assert.equal(await card.getByLabel('API-nyckel för mappväljaren').count(), 0);
+  assert.equal(await card.getByRole('group', { name: 'Fakturamapp' }).count(), 0);
+  assert.equal(await card.getByLabel('Länk till kalkylarket').count(), 1);
+  assert.equal(await backupCard(app.page).getByRole('button', { name: 'Spara i Drive' }).count(), 0);
+  assert.equal(await backupCard(app.page).getByRole('button', { name: 'Ladda ned säkerhetskopia' }).count(), 1);
+});
+
+const BACKUP_SAVED = { ...DRIVE_SAVED, google_api_key: API_KEY, backups_folder_id: BACKUP_FOLDER_ID, backups_folder_name: 'Kopior' };
+
+test('kopia: Spara i Drive laddar upp och sätter datumet', async (t) => {
+  const app = await openDrive(t, { settings: BACKUP_SAVED, extra: tableRoutes() });
+  const { page } = app;
+  const card = backupCard(page);
+  await card.getByText('Hela databasen sparas som en JSON-fil, i Drive eller på din dator.').waitFor();
+  assert.match(await card.getByRole('button', { name: 'Ladda ned säkerhetskopia' }).getAttribute('class'), /zb-btn--ghost/);
+  const done = page.evaluate(() => new Promise((resolve) => {
+    window.addEventListener('zb:backup-done', (e) => resolve(e.detail.lastBackupAt), { once: true });
+  }));
+  await card.getByRole('button', { name: 'Spara i Drive' }).click();
+  await card.getByText('Säkerhetskopian är sparad i Drive.').waitFor();
+  const [upload] = uploads(app);
+  const body = upload.bytes.toString('utf8');
+  assert.match(body, /zbstn-sakerhetskopia-2026-12-03\.json/);
+  assert.ok(body.includes('"parents":["Bkup_Id-0123456789"]'));
+  assert.deepEqual(posted(app), [{ last_backup_at: NOW_ISO }]);
+  await card.getByText('Senaste kopian: 2026-12-03').waitFor();
+  assert.equal(await done, NOW_ISO);
+  assert.deepEqual(app.errors, []);
+});
+
+test('kopia: Spara i Drive ansluter Drive först när det behövs', async (t) => {
+  const app = await openDrive(t, { connected: false, settings: BACKUP_SAVED, extra: tableRoutes() });
+  await backupCard(app.page).getByRole('button', { name: 'Spara i Drive' }).click();
+  await backupCard(app.page).getByText('Säkerhetskopian är sparad i Drive.').waitFor();
+  assert.equal(tokenRequests(app).length, 1);
+  assert.equal(uploads(app).length, 1);
+});
+
+test('kopia: borttagen mapp ger tydligt fel', async (t) => {
+  const app = await openDrive(t, {
+    settings: BACKUP_SAVED, extra: tableRoutes(),
+    google: { upload: () => ({ status: 404, json: { error: { message: 'File not found' } } }) },
+  });
+  await backupCard(app.page).getByRole('button', { name: 'Spara i Drive' }).click();
+  await app.page.getByText('Mappen hittades inte i Drive. Välj mappen igen i Inställningar.').waitFor();
+  assert.deepEqual(writes(app), []);
+  await backupCard(app.page).getByText('Senaste kopian: 2026-11-20').waitFor();
+});
+
+test('kopia: om datumet inte kan sparas sägs det att kopian är sparad i Drive', async (t) => {
+  const app = await openDrive(t, {
+    settings: BACKUP_SAVED, extra: tableRoutes(), upsert: () => ({ status: 500, json: { message: 'x' } }),
+  });
+  await backupCard(app.page).getByRole('button', { name: 'Spara i Drive' }).click();
+  await app.page.getByText('Säkerhetskopian är sparad i Drive, men datumet kunde inte sparas: Något gick fel. Försök igen.').waitFor();
+  assert.equal(uploads(app).length, 1);
+  await backupCard(app.page).getByText('Senaste kopian: 2026-11-20').waitFor();
+});
+
+test('kopia: utan vald mapp finns bara nedladdningen', async (t) => {
+  const app = await openDrive(t, { settings: { ...DRIVE_SAVED, google_api_key: API_KEY } });
+  const card = backupCard(app.page);
+  await card.getByText('Välj en säkerhetskopiemapp under Google Drive för att spara kopian där.').waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Spara i Drive' }).count(), 0);
+  assert.match(await card.getByRole('button', { name: 'Ladda ned säkerhetskopia' }).getAttribute('class'), /zb-btn--primary/);
+});
+
+test('kopia: väljs mappen på samma sida visas Spara i Drive direkt', async (t) => {
+  const app = await openDrive(t, { settings: { ...DRIVE_SAVED, google_api_key: API_KEY } });
+  await folderRow(app.page, 'Säkerhetskopiemapp').getByRole('button', { name: 'Välj mapp' }).click();
+  const card = backupCard(app.page);
+  await card.getByRole('button', { name: 'Spara i Drive' }).waitFor();
+  assert.equal(await card.getByText('Välj en säkerhetskopiemapp under Google Drive för att spara kopian där.').count(), 0);
+  assert.match(await card.getByRole('button', { name: 'Ladda ned säkerhetskopia' }).getAttribute('class'), /zb-btn--ghost/);
 });

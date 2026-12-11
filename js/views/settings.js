@@ -6,7 +6,7 @@ import { ApiError } from '../api.js';
 import { priceField, parsePrice } from './price.js';
 import { textValue, multilineValue, fieldText } from './fields.js';
 import { backupFileName, localDateOf } from '../core/backup.js';
-import { backupJson } from '../driveSave.js';
+import { backupJson, readDriveTargets, saveBackupToDrive } from '../driveSave.js';
 import { parseDriveId } from '../core/expenses.js';
 import { GoogleError } from '../google.js';
 
@@ -43,6 +43,15 @@ const PAYMENT_FIELDS = [
 const DRIVE_GUIDE = 'https://github.com/ZebastianOlsson/Zbstn/blob/main/docs/google-drive.md';
 const NOT_DRIVE = 'Det ser inte ut som en länk till Google Drive.';
 const DRIVE_NOT_INSTALLED = 'Kör supabase/03_drive.sql i Supabase för att kunna spara Drive-länkarna.';
+const SPARA_NOT_INSTALLED = 'Kör supabase/04_drive_spara.sql i Supabase för att kunna spara i Drive.';
+const NOT_API_KEY = 'Det ser inte ut som en API-nyckel.';
+const NEED_API_KEY = 'Lägg in API-nyckeln först.';
+const API_KEY_FORMAT = /^[A-Za-z0-9_-]{20,100}$/;
+// Mapparna i kortet Google Drive: raden, kolumnerna i company_settings och texten när mappen är vald.
+const FOLDER_KINDS = [
+  { key: 'invoices', label: 'Fakturamapp', idColumn: 'invoices_folder_id', nameColumn: 'invoices_folder_name', done: 'Fakturamappen är vald.' },
+  { key: 'backups', label: 'Säkerhetskopiemapp', idColumn: 'backups_folder_id', nameColumn: 'backups_folder_name', done: 'Säkerhetskopiemappen är vald.' },
+];
 // Ett id utan länk måste vara minst så här långt: Drives id:n är längre, vanliga ord är kortare.
 const MIN_BARE_ID = 25;
 // Fälten i kortet Google Drive. Id:t sparas; fältet visar en länk byggd av id:t. wrongKind känner igen en länk
@@ -68,7 +77,7 @@ const backupText = (lastBackupAt) => (lastBackupAt ? `Senaste kopian: ${localDat
 /** ctx = { api, google, setLeaveGuard, today } */
 export async function render(el, { api, google, setLeaveGuard, today }) {
   el.replaceChildren(h('h1', { class: 'zb-h2' }, 'Inställningar'));
-  const [[settings], numbered, driveIds] = await Promise.all([
+  const [[settings], numbered, driveIds, targets] = await Promise.all([
     api.selectAll('company_settings', `select=${COLUMNS.join(',')}&order=owner_id`),
     api.select('invoices', 'select=id&number=not.is.null&limit=1'),
     api.select('company_settings', `select=${DRIVE_COLUMNS.join(',')}`).then(
@@ -77,6 +86,7 @@ export async function render(el, { api, google, setLeaveGuard, today }) {
         console.error('Drive-länkarna kunde inte läsas', err);
         return null;
       }),
+    readDriveTargets(api),
   ]);
   const values = settings ?? {};
   // Varje kort lägger till en funktion som svarar true när kortet har osparade ändringar.
@@ -84,13 +94,14 @@ export async function render(el, { api, google, setLeaveGuard, today }) {
   const company = detailsForm(api, unsaved, COMPANY_FIELDS, 'Spara bolagsuppgifter', 'Bolagsuppgifterna är sparade.', values);
   const payment = detailsForm(api, unsaved, PAYMENT_FIELDS, 'Spara betalningsuppgifter', 'Betalningsuppgifterna är sparade.', values);
   const number = numberPart(api, unsaved, values.next_invoice_number ?? 1, numbered.length > 0);
+  const backup = backupCard(api, google, today, values.last_backup_at ?? null, targets?.backupsFolderId ?? null);
   el.append(
     card('installningar-bolaget', 'Bolaget', 'Uppgifterna står på dina fakturor.', company),
     card('installningar-betalning', 'Betalning', 'Så betalar kunden. Fyll i clearing- och kontonummer, bankgiro eller IBAN och BIC.',
       payment, number),
     rateCard(api, unsaved, values.default_hourly_rate_ore ?? null),
-    driveCard(api, google, unsaved, driveIds),
-    backupCard(api, today, values.last_backup_at ?? null));
+    driveCard(api, google, unsaved, driveIds, targets, backup.setFolder),
+    backup.el);
   setLeaveGuard(() => unsaved.some((isUnsaved) => isUnsaved()));
 }
 
@@ -268,8 +279,9 @@ function readDriveField(f, text) {
  * Google Drive: anslutningen (Anslut Drive / Koppla från) och länkarna till kalkylarket och kvittomappen.
  * Länkarna sparas som Drive-id:n i company_settings. Ett tomt fält sparas som null.
  * values: de sparade id:na, eller null när de inte gick att läsa (03_drive.sql är inte körd).
+ * targets: API-nyckeln och mapparna för Spara i Drive (readDriveTargets), eller null (04_drive_spara.sql är inte körd).
  */
-function driveCard(api, google, unsaved, values) {
+function driveCard(api, google, unsaved, values, targets, onBackupFolder) {
   const connection = h('div', { class: 'zb-settings__connection', 'aria-live': 'polite' });
 
   function showConnection() {
@@ -308,7 +320,10 @@ function driveCard(api, google, unsaved, values) {
       'Appen läser kostnaderna i kalkylarkets flik Kostnader och kvittona i kvittomappen. Den kan bara läsa, aldrig ändra något i din Drive.'),
     connection, ...parts);
   showConnection();
-  if (!values) return section(h('p', { class: 'zb-body zb-settings__note' }, DRIVE_NOT_INSTALLED));
+  const savePart = targets
+    ? driveTargetsPart(api, google, unsaved, targets, onBackupFolder, () => showConnection())
+    : h('p', { class: 'zb-body zb-settings__note' }, SPARA_NOT_INSTALLED);
+  if (!values) return section(h('p', { class: 'zb-body zb-settings__note' }, DRIVE_NOT_INSTALLED), savePart);
 
   const fieldLink = (f, id) => (id ? f.link(id) : '');
   const items = DRIVE_FIELDS.map((f) => {
@@ -346,16 +361,115 @@ function driveCard(api, google, unsaved, values) {
   h('div', { class: 'zb-form__actions' }, button),
   status);
   unsaved.push(() => items.some(({ f, input }) => readDriveField(f, input.value).id !== saved[f.column]));
-  return section(form);
+  return section(form, savePart);
 }
 
-function backupCard(api, today, lastBackupAt) {
+/**
+ * API-nyckeln för mappväljaren och de två mapparna (Fakturamapp, Säkerhetskopiemapp). Allt sparas direkt i
+ * company_settings. onBackupFolder(id) anropas när säkerhetskopiemappen har valts.
+ */
+function driveTargetsPart(api, google, unsaved, targets, onBackupFolder, showConnection) {
+  // --- API-nyckeln: ett eget litet formulär ---
+  let savedKey = targets.apiKey ?? null;
+  const keyId = `installningar-google_api_key-${nextId++}`;
+  const keyInput = h('input', { type: 'text', id: keyId, name: 'google_api_key', autocomplete: 'off', spellcheck: false,
+    value: savedKey ?? '' });
+  const keyButton = h('button', { type: 'submit', class: 'zb-btn zb-btn--ghost' }, 'Spara nyckeln');
+  const keyStatus = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const keyForm = h('form', { class: 'zb-form zb-settings__sub', onsubmit: async (event) => {
+    event.preventDefault();
+    clearError(keyForm);
+    keyStatus.textContent = '';
+    const text = keyInput.value.trim();
+    if (text !== '' && !API_KEY_FORMAT.test(text)) return void showError(keyForm, NOT_API_KEY);
+    const key = text === '' ? null : text;
+    let rows;
+    try {
+      rows = await busy(keyButton, () => api.upsert('company_settings', { google_api_key: key }));
+    } catch (err) {
+      return void showError(keyForm, errorText(err)); // texten ligger kvar i fältet
+    }
+    savedKey = rows?.[0]?.google_api_key ?? key;
+    if (keyInput.value.trim() === text) keyInput.value = savedKey ?? '';
+    keyStatus.textContent = 'API-nyckeln är sparad.';
+  } },
+  h('div', { class: 'zb-field' }, h('label', { for: keyId }, 'API-nyckel för mappväljaren'), keyInput),
+  h('div', { class: 'zb-form__actions' }, keyButton),
+  keyStatus);
+  unsaved.push(() => keyInput.value.trim() !== (savedKey ?? ''));
+
+  // --- Mapparna ---
+  const folders = h('div', { class: 'zb-settings__sub' });
+  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const rows = FOLDER_KINDS.map((kind) => {
+    let id = targets[`${kind.key}FolderId`] ?? null;
+    let name = targets[`${kind.key}FolderName`] ?? null;
+    const nameEl = h('span', { class: 'zb-body' });
+    const button = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost' });
+    const show = () => {
+      nameEl.replaceChildren(id
+        ? h('a', { href: `https://drive.google.com/drive/folders/${id}`, target: '_blank', rel: 'noopener' }, name ?? id)
+        : 'Ingen mapp vald');
+      button.textContent = id ? 'Byt mapp' : 'Välj mapp';
+    };
+    show();
+
+    button.addEventListener('click', async () => {
+      clearError(folders);
+      status.textContent = '';
+      if (!savedKey) return void showError(folders, NEED_API_KEY);
+      let picked;
+      try {
+        picked = await busy(button, async () => {
+          if (!google.isConnected()) {
+            await google.connect();
+            showConnection();
+          }
+          const folder = await google.pickFolder(savedKey);
+          if (folder) await api.upsert('company_settings', { [kind.idColumn]: folder.id, [kind.nameColumn]: folder.name });
+          return folder;
+        }, 'Väljer…');
+      } catch (err) {
+        show();
+        return void showError(folders, err instanceof GoogleError ? err.message : errorText(err));
+      }
+      if (!picked) return show(); // avbrutet
+      id = picked.id;
+      name = picked.name;
+      show();
+      status.textContent = kind.done;
+      if (kind.key === 'backups') onBackupFolder(id);
+    });
+    return h('div', { class: 'zb-settings__folder', role: 'group', 'aria-label': kind.label },
+      h('span', { class: 'zb-label' }, kind.label), nameEl, button);
+  });
+  folders.append(...rows, status);
+  return h('div', { class: 'zb-settings__save' }, keyForm, folders);
+}
+
+/** Svarar { el, setFolder(id) }: setFolder anropas när säkerhetskopiemappen har valts på samma sida. */
+function backupCard(api, google, today, lastBackupAt, initialFolderId) {
+  let folderId = initialFolderId;
   const text = h('p', { class: 'zb-body', role: 'status' }, backupText(lastBackupAt));
+  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
   const button = h('button', { type: 'button', class: 'zb-btn zb-btn--primary' }, 'Ladda ned säkerhetskopia');
+  const driveButton = h('button', { type: 'button', class: 'zb-btn zb-btn--primary' }, 'Spara i Drive');
+  const note = h('p', { class: 'zb-body zb-settings__note' },
+    'Välj en säkerhetskopiemapp under Google Drive för att spara kopian där.');
+  const actions = h('div', { class: 'zb-form__actions' });
   const card = h('section', { class: 'zb-card zb-settings__card', 'aria-labelledby': 'installningar-kopia-rubrik' },
     h('h2', { class: 'zb-h3', id: 'installningar-kopia-rubrik' }, 'Säkerhetskopia'),
-    h('p', { class: 'zb-body' }, 'Hela databasen sparas som en JSON-fil på din dator.'),
-    text, h('div', { class: 'zb-form__actions' }, button));
+    h('p', { class: 'zb-body' }, 'Hela databasen sparas som en JSON-fil, i Drive eller på din dator.'),
+    text, actions, status);
+
+  /** Med vald mapp är Spara i Drive den primära knappen; utan mapp finns bara nedladdningen och en hänvisning. */
+  function showActions() {
+    button.className = folderId ? 'zb-btn zb-btn--ghost' : 'zb-btn zb-btn--primary';
+    actions.replaceChildren(...(folderId ? [driveButton, button] : [button]));
+    if (folderId) note.remove();
+    else card.insertBefore(note, status);
+  }
+  showActions();
 
   /** Hela förloppet under en spärrad knapp. Svarar { nowIso } eller { nowIso, saveError } när bara datumet misslyckades. */
   async function backup() {
@@ -373,8 +487,14 @@ function backupCard(api, today, lastBackupAt) {
     return { nowIso };
   }
 
+  function done(nowIso) {
+    text.textContent = backupText(nowIso);
+    window.dispatchEvent(new CustomEvent(BACKUP_DONE_EVENT, { detail: { lastBackupAt: nowIso } }));
+  }
+
   button.addEventListener('click', async () => {
     clearError(card);
+    status.textContent = '';
     let result;
     try {
       result = await busy(button, backup, 'Hämtar…');
@@ -384,10 +504,30 @@ function backupCard(api, today, lastBackupAt) {
     if (result.saveError) {
       return void showError(card, `Säkerhetskopian är nedladdad, men datumet kunde inte sparas: ${errorText(result.saveError)}`);
     }
-    text.textContent = backupText(result.nowIso);
-    window.dispatchEvent(new CustomEvent(BACKUP_DONE_EVENT, { detail: { lastBackupAt: result.nowIso } }));
+    done(result.nowIso);
   });
-  return card;
+
+  driveButton.addEventListener('click', async () => {
+    clearError(card);
+    status.textContent = '';
+    let result;
+    try {
+      result = await busy(driveButton, async () => {
+        if (!google.isConnected()) await google.connect();
+        return saveBackupToDrive(api, google, folderId, today);
+      }, 'Sparar…');
+    } catch (err) {
+      return void showError(card, err instanceof GoogleError ? err.message : errorText(err));
+    }
+    if (result.saveError) {
+      return void showError(card,
+        `Säkerhetskopian är sparad i Drive, men datumet kunde inte sparas: ${errorText(result.saveError)}`);
+    }
+    done(result.nowIso);
+    status.textContent = 'Säkerhetskopian är sparad i Drive.';
+  });
+
+  return { el: card, setFolder(id) { folderId = id; showActions(); } };
 }
 
 function download(content, fileName) {

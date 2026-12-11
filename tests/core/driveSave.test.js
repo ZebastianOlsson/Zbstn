@@ -120,6 +120,17 @@ test('saveBackupToDrive: sparar och sätter datumet', async () => {
   assert.deepEqual(api.calls.filter(([k]) => k === 'upsert'), [['upsert', 'company_settings', { last_backup_at: nowIso }]]);
 });
 
+test('saveBackupToDrive: misslyckas datumet efter uppladdningen svaras saveError i stället för att kasta', async () => {
+  const api = fakeApi();
+  const failure = new Error('x');
+  api.upsert = async () => { throw failure; };
+  const google = fakeGoogle();
+  const result = await saveBackupToDrive(api, google, FOLDER_ID, '2026-12-10');
+  assert.equal(google.calls.length, 1);
+  assert.equal(result.saveError, failure);
+  assert.equal(typeof result.nowIso, 'string');
+});
+
 test('backupJson: samma innehåll som nedladdningen', async () => {
   const api = fakeApi({ tables: { customers: [{ id: 1 }] } });
   const parsed = JSON.parse(await backupJson(api, '2026-12-10T10:00:00.000Z'));

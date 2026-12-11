@@ -81,13 +81,20 @@ export async function backupJson(api, nowIso) {
   return JSON.stringify(buildBackup(tables, nowIso), null, 2);
 }
 
-/** Laddar upp säkerhetskopian och sparar datumet. För stor kopia kastar GoogleError('too_large') utan uppladdning. */
+/**
+ * Laddar upp säkerhetskopian och sparar datumet. För stor kopia kastar GoogleError('too_large') utan uppladdning.
+ * Misslyckas bara datumet (filen ligger redan i Drive) svaras { nowIso, saveError } i stället för att kasta.
+ */
 export async function saveBackupToDrive(api, google, folderId, today) {
   const nowIso = new Date().toISOString();
   const json = await backupJson(api, nowIso);
   const bytes = new TextEncoder().encode(json);
   if (bytes.length > MAX_BACKUP_BYTES) throw new GoogleError('too_large');
   await google.createFile(folderId, { name: backupFileName(today), mimeType: 'application/json', bytes });
-  await api.upsert('company_settings', { last_backup_at: nowIso });
+  try {
+    await api.upsert('company_settings', { last_backup_at: nowIso });
+  } catch (err) {
+    return { nowIso, saveError: err };
+  }
   return { nowIso };
 }
