@@ -281,7 +281,7 @@ Texter, exakt:
   - `` `Bolagsskatt ${year}, uppskattad` ``.
   - Moms och skatt visas negativa med `formatKronor(-remainingOre)`.
 - Underrad för bolagsskatten:
-  - `` `20,6 % av resultatet ${formatKronor(resultOre)}, minus betald preliminärskatt ${formatKronor(paidOre)}` ``;
+  - `` `20,6 % av resultatet ${formatKronor(resultOre)}, minus betald skatt ${formatKronor(paidOre)}` ``;
   - när `paidOre === 0`, utan "minus …".
 - Gammalt saldo: `` `Saldot är från ${date}. Skriv in ett nytt i fliken Saldo.` ``
 - Inget saldo: `'Skriv in saldot på företagskontot i fliken Saldo (rubrikerna Datum och Saldo).'`. Ingen total visas, men moms och skatt visas.

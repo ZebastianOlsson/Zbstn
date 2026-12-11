@@ -10,9 +10,10 @@ const MSG = {
 
 const text = (cell) => (typeof cell === 'string' ? cell.trim() : '');
 
-// Ifyllt betyder klar, utom tomt, FALSE och nej.
+// Ifyllt betyder klar, utom tomt, FALSE, nej och 0.
 function isDone(cell) {
   if (typeof cell === 'boolean') return cell;
+  if (typeof cell === 'number') return cell !== 0; // arket läses oformaterat, så ett skrivet datum kommer som serienummer
   const value = text(cell).normalize('NFC').toLowerCase();
   return value !== '' && value !== 'false' && value !== 'nej';
 }

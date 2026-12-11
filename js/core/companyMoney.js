@@ -90,11 +90,15 @@ export function companyMoney({ invoices, expenseRows, balances, taxPayments, tod
   for (const pay of taxPayments) years.push(pay.year);
   const firstYear = Math.min(...years.filter(Number.isFinite));
 
+  // Saldot är en ögonblicksbild: bara betalningar till och med saldots datum räknas som betalda.
+  const counted = (p) => balance === null || p.date <= balance.date;
+  const paymentsAfterBalance = balance !== null && taxPayments.some((p) => p.date > balance.date);
+
   const vat = [];
   for (let year = firstYear; year <= currentYear; year += 1) {
     const owedOre = vatReport(invoices, expenseRows, String(year)).box49;
     if (owedOre <= 0) continue;
-    const paidOre = sumOre(taxPayments.filter((p) => p.kind === 'moms' && p.year === year));
+    const paidOre = sumOre(taxPayments.filter((p) => counted(p) && p.kind === 'moms' && p.year === year));
     const remainingOre = owedOre - paidOre;
     if (remainingOre > 0) vat.push({ year, owedOre, paidOre, remainingOre });
   }
@@ -103,7 +107,7 @@ export function companyMoney({ invoices, expenseRows, balances, taxPayments, tod
   for (let year = currentYear - 1; year <= currentYear; year += 1) {
     const { resultOre } = resultForYear(invoices, expenseRows, String(year));
     const estimatedOre = divRound(Math.max(0, resultOre) * CORPORATE_TAX_PERMILLE, 1000);
-    const paidOre = sumOre(taxPayments.filter((p) => p.kind !== 'moms' && p.year === year));
+    const paidOre = sumOre(taxPayments.filter((p) => counted(p) && p.kind !== 'moms' && p.year === year));
     const remainingOre = Math.max(0, estimatedOre - paidOre);
     if (remainingOre > 0) tax.push({ year, resultOre, estimatedOre, paidOre, remainingOre });
   }
@@ -111,5 +115,5 @@ export function companyMoney({ invoices, expenseRows, balances, taxPayments, tod
   const freeOre = balance === null
     ? null
     : balance.ore - vat.reduce((t, v) => t + v.remainingOre, 0) - tax.reduce((t, v) => t + v.remainingOre, 0);
-  return { balance, stale, vat, tax, freeOre };
+  return { balance, stale, paymentsAfterBalance, vat, tax, freeOre };
 }

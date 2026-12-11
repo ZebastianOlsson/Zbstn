@@ -12,10 +12,10 @@ test('rubriker och saknade rubriker', () => {
 });
 
 test('Klar tolkas', () => {
-  for (const v of [true, 'x', 'ja', 'TRUE']) {
+  for (const v of [true, 'x', 'ja', 'TRUE', 46357, 1]) {
     assert.equal(parseCalendarSheet(sheet(['2026-12-20', 'A', v])).rows[0].done, true, String(v));
   }
-  for (const v of [false, 'FALSE', 'nej', ' Nej ', '', undefined]) {
+  for (const v of [false, 'FALSE', 'nej', ' Nej ', '', undefined, 0]) {
     assert.equal(parseCalendarSheet(sheet(['2026-12-20', 'A', v])).rows[0].done, false, String(v));
   }
   assert.equal(parseCalendarSheet([['Datum', 'Vad'], ['2026-12-20', 'A']]).rows[0].done, false);

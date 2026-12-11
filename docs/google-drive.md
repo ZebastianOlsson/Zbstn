@@ -81,7 +81,7 @@ Exempel på de första raderna:
 
 ## Fliken Saldo
 
-Översikt visar **Pengar i bolaget**: saldot på företagskontot minus moms och bolagsskatt som ännu inte är betalda. Saldot skriver du in själv i fliken **Saldo** i samma kalkylarket som kostnaderna. Appen skriver aldrig i arket.
+Översikt visar **Pengar i bolaget**: saldot på företagskontot minus moms och bolagsskatt som ännu inte är betalda. Saldot skriver du in själv i fliken **Saldo** i samma kalkylark som kostnaderna. Appen skriver aldrig i arket.
 
 - Rubrikerna **Datum** och **Saldo** står på första raden.
 - Datum kan vara ett datum i arket eller text som 2026-11-30. Saldot kan vara ett tal eller text som `300 000,00 kr`, och får vara negativt.
@@ -101,7 +101,9 @@ Fliken **Skatt** har skatter du redan har betalat, så att de dras av från det 
 
 - Rubrikerna **Datum**, **Belopp**, **Avser** och **År** står på första raden.
 - **Avser** är `Moms`, `Preliminärskatt` eller `Bolagsskatt`. Stora och små bokstäver spelar ingen roll. **År** är det beskattningsår betalningen gäller, fyra siffror.
-- Belopp och datum skrivs som i fliken Kostnader. Beloppet får inte vara 0.
+- Belopp och datum skrivs som i fliken Kostnader. Beloppet får inte vara 0. Skriv betalningar som positiva belopp. Ett negativt belopp betyder att pengar kom tillbaka.
+- Skriv in momsbetalningar för alla tidigare år. Skriv inte skatter i fliken Kostnader, då räknas de två gånger.
+- När det finns ett saldo räknas bara betalningar med datum till och med saldots datum. Betalningar som är senare räknas först när du skriver in ett nytt saldo, och appen säger det på en rad.
 - Rader som inte går att läsa listas under Pengar i bolaget, med radnummer, och räknas inte.
 - Bolagsskatten är en uppskattning: 20,6 % av resultatet hittills i år och förra året, minus betald preliminärskatt och bolagsskatt. Lön, arbetsgivaravgifter och annat som inte finns i appen räknas inte. Stäm av med din redovisningskonsult.
 
@@ -118,7 +120,7 @@ Exempel:
 
 - Rubrikerna **Datum** och **Vad** krävs och står på första raden. **Klar**, **Länk** och **Anteckning** är valfria.
 - Datum kan vara ett datum i arket eller text som 2026-12-23.
-- **Klar** kan vara en kryssruta eller text som `x`. Allt ifyllt räknas som klart, utom tomt, `FALSE` och `nej`. Klara rader visas inte.
+- **Klar** kan vara en kryssruta eller text som `x`. Allt ifyllt räknas som klart, utom tomt, `FALSE`, `nej` och talet `0`. Ett datum som skrivs i kolumnen räknas som klart. Klara rader visas inte.
 - **Länk** visas som Öppna och måste börja med `https://`. Andra adresser ignoreras.
 - Översikt visar passerade datum först, sedan de närmaste 60 dagarna, och räknar resten ("3 datum senare."). Datum de närmaste två veckorna markeras med gult och passerade med rött.
 - Saknas fliken eller rubrikerna, eller går en rad inte att läsa, visar Översikt vad som ska göras, med radnummer.
@@ -128,7 +130,7 @@ Exempel:
 | Datum | Vad | Klar | Länk | Anteckning |
 | --- | --- | --- | --- | --- |
 | 2026-12-23 | Deklarera moms | | https://example.com/moms | Påhittad anteckning |
-| 2026-11-20 | Möte med Eva | x | | |
+| 2026-11-20 | Möte med redovisningskonsulten | x | | |
 
 ## Utländska köp i fliken Kostnader
 

@@ -22,7 +22,7 @@ const row = (label, ore, sub = null) => h('li', { class: 'zb-dash__moneyrow' },
   sub === null ? null : h('span', { class: 'zb-small zb-dash__sub zb-dash__moneysub' }, sub));
 
 const taxSub = (x) => `20,6 % av resultatet ${formatKronor(x.resultOre)}`
-  + (x.paidOre === 0 ? '' : `, minus betald preliminärskatt ${formatKronor(x.paidOre)}`);
+  + (x.paidOre === 0 ? '' : `, minus betald skatt ${formatKronor(x.paidOre)}`);
 
 function problemList(result) {
   const items = [
@@ -52,6 +52,8 @@ function drawMoney({ invoices, expenseRows, today }, result) {
       h('span', { class: `zb-dash__value${money.freeOre < 0 ? ' zb-dash__value--negative' : ''}` }, formatKronor(money.freeOre))),
     money.balance === null ? h('p', { class: 'zb-body' }, NO_BALANCE) : null,
     money.stale ? h('p', { class: 'zb-body' }, `Saldot är från ${money.balance.date}. Skriv in ett nytt i fliken Saldo.`) : null,
+    money.paymentsAfterBalance
+      ? h('p', { class: 'zb-body' }, `Skattebetalningar efter ${money.balance.date} räknas när du skriver in ett nytt saldo.`) : null,
     parts.length > 0 ? h('ul', { class: 'zb-dash__moneyrows' }, parts) : null,
     problemList(result),
     h('p', { class: 'zb-small zb-dash__sub' }, NOTE),

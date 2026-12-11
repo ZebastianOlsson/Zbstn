@@ -871,7 +871,7 @@ test('Pengar i bolaget: total och delar med belopp ur kärnan, momslänk och fas
   for (const v of m.vat) parts.push(`Moms ${v.year} att betala ${kr(-v.remainingOre)}`);
   for (const x of m.tax) {
     parts.push(`Bolagsskatt ${x.year}, uppskattad ${kr(-x.remainingOre)}`);
-    parts.push(`20,6 % av resultatet ${kr(x.resultOre)}${x.paidOre === 0 ? '' : `, minus betald preliminärskatt ${kr(x.paidOre)}`}`);
+    parts.push(`20,6 % av resultatet ${kr(x.resultOre)}${x.paidOre === 0 ? '' : `, minus betald skatt ${kr(x.paidOre)}`}`);
   }
   const shown = await moneyText(page);
   let at = 0;
@@ -890,7 +890,7 @@ test('Pengar i bolaget: total och delar med belopp ur kärnan, momslänk och fas
   assert.deepEqual(app.errors, []);
 });
 
-test('Pengar i bolaget: minus betald preliminärskatt utelämnas när inget är betalt', async (t) => {
+test('Pengar i bolaget: minus betald skatt utelämnas när inget är betalt', async (t) => {
   const app = await open(t, { drive: 'connected', sheets: moneySheets({ skatt: [TAX_HEADER] }) });
   await moneyDone(app.page);
   const m = expectedMoney(BALANCE_OK, [TAX_HEADER]);
@@ -913,6 +913,19 @@ test('Pengar i bolaget: ett saldo som är 40 dagar gammalt visar påminnelsen', 
   await moneyDone(fresh.page);
   assert.ok(!(await moneyText(fresh.page)).includes('Saldot är från'));
   assert.deepEqual([app.errors, fresh.errors], [[], []]);
+});
+
+test('Pengar i bolaget: skattebetalning efter saldots datum ger en förklarande rad, annars ingen', async (t) => {
+  const later = [TAX_HEADER, [serial('2026-12-05'), 100, 'Preliminärskatt', 2026]];
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ skatt: later }) });
+  await moneyDone(app.page);
+  const text = 'Skattebetalningar efter 2026-12-01 räknas när du skriver in ett nytt saldo.';
+  assert.ok((await moneyText(app.page)).includes(text));
+  assert.equal(await app.page.locator('.zb-dash__money p.zb-body', { hasText: text }).count(), 1);
+  const plain = await open(t, { drive: 'connected', sheets: moneySheets() });
+  await moneyDone(plain.page);
+  assert.ok(!(await moneyText(plain.page)).includes('Skattebetalningar efter'));
+  assert.deepEqual([app.errors, plain.errors], [[], []]);
 });
 
 test('Pengar i bolaget: utan giltigt saldo visas en uppmaning, ingen total, men moms och skatt', async (t) => {
@@ -1015,7 +1028,7 @@ const CALENDAR_ROWS = [
   CALENDAR_HEADER,
   [serial('2026-12-23'), 'Deklarera moms', '', 'https://example.com/moms', 'Påhittad anteckning'],
   [serial('2026-11-20'), 'Betala skatt', 'FALSE', 'javascript:alert(1)', ''],
-  ['2026-12-03', 'Ring Eva', '', '', ''],
+  ['2026-12-03', 'Ring Kund AB', '', '', ''],
   ['2026-12-10', 'Klar sak', true, '', ''],
   ['2027-03-01', 'Långt fram', '', '', ''],
   ['2027-04-01', 'Ännu längre fram', '', '', ''],
@@ -1028,7 +1041,7 @@ test('Kommande datum: ordning, texter, stilar och "N datum senare"', async (t) =
   assert.equal(await items.count(), 3);
   const first = text(await items.nth(0).innerText());
   assert.ok(first.startsWith('2026-11-20 13 dagar sedan Betala skatt'), first);
-  assert.ok(text(await items.nth(1).innerText()).startsWith('2026-12-03 idag Ring Eva'));
+  assert.ok(text(await items.nth(1).innerText()).startsWith('2026-12-03 idag Ring Kund AB'));
   const third = text(await items.nth(2).innerText());
   assert.ok(third.startsWith('2026-12-23 om 20 dagar Deklarera moms Öppna'), third);
   assert.ok(third.endsWith('Påhittad anteckning'), third);

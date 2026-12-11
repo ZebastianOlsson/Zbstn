@@ -139,3 +139,78 @@ test('parseTaxSheet: felmeddelanden, första felet per rad', () => {
 test('parseTaxSheet: saknade rubriker', () => {
   assert.deepEqual(parseTaxSheet([['Datum', 'Belopp']]).missingHeaders, ['Avser', 'År']);
 });
+
+// Skattebetalningar och saldots datum
+const BALD = [{ row: 2, date: '2026-12-01', ore: 30_000_000 }];
+const withPay = (date, ore, balances = BALD) => companyMoney({
+  ...base,
+  invoices: [inv('2026-03-10', 10_000_000, 2_500_000)],
+  balances,
+  taxPayments: [{ row: 2, date, ore, kind: 'preliminarskatt', year: 2026 }],
+});
+
+test('en betalning dagen efter saldots datum ändrar inte freeOre', () => {
+  const none = companyMoney({ ...base, invoices: [inv('2026-03-10', 10_000_000, 2_500_000)], balances: BALD });
+  const m = withPay('2026-12-02', 1_000_000);
+  assert.equal(m.freeOre, none.freeOre);
+  assert.equal(m.tax[0].paidOre, 0);
+  assert.equal(m.paymentsAfterBalance, true);
+});
+
+test('en betalning på saldots datum sänker det som återstår', () => {
+  const none = companyMoney({ ...base, invoices: [inv('2026-03-10', 10_000_000, 2_500_000)], balances: BALD });
+  const m = withPay('2026-12-01', 1_000_000);
+  assert.equal(m.tax[0].paidOre, 1_000_000);
+  assert.equal(m.freeOre, none.freeOre + 1_000_000);
+  assert.equal(m.paymentsAfterBalance, false);
+});
+
+test('utan saldo räknas alla betalningar, även sent daterade', () => {
+  const m = withPay('2027-01-12', 1_000_000, []);
+  assert.equal(m.tax[0].paidOre, 1_000_000);
+  assert.equal(m.paymentsAfterBalance, false);
+});
+
+test('en moms-betalning efter saldots datum räknas inte i momsraden', () => {
+  const m = companyMoney({
+    ...base,
+    invoices: [inv('2026-03-10', 10_000_000, 2_500_000)],
+    balances: BALD,
+    taxPayments: [{ row: 2, date: '2026-12-05', ore: 2_500_000, kind: 'moms', year: 2026 }],
+  });
+  assert.equal(m.vat[0].paidOre, 0);
+  assert.equal(m.paymentsAfterBalance, true);
+});
+
+test('Avser Bolagsskatt räknas som betald bolagsskatt', () => {
+  const m = companyMoney({ ...base, invoices: [inv('2025-03-10', 1_000_000)], taxPayments: [pay('bolagsskatt', 2025, 100_000)] });
+  assert.equal(m.tax[0].paidOre, 100_000);
+  assert.equal(m.tax[0].remainingOre, 106_000);
+});
+
+test('bolagsskatt för ett år äldre än förra året ignoreras', () => {
+  const m = companyMoney({ ...base, invoices: [inv('2024-03-10', 1_000_000)], taxPayments: [pay('bolagsskatt', 2024, 100_000)] });
+  assert.deepEqual(m.tax, []);
+});
+
+test('ett överbetalt år ger ingen rad och ingen kredit', () => {
+  const m = companyMoney({
+    ...base,
+    invoices: [inv('2025-03-10', 1_000_000)],
+    balances: BALD,
+    taxPayments: [pay('bolagsskatt', 2025, 500_000)],
+  });
+  assert.deepEqual(m.tax, []);
+  assert.equal(m.freeOre, 30_000_000);
+});
+
+test('en negativ betalning (återbetalning) höjer det som återstår', () => {
+  const m = companyMoney({ ...base, invoices: [inv('2025-03-10', 1_000_000)], taxPayments: [pay('bolagsskatt', 2025, -50_000)] });
+  assert.equal(m.tax[0].paidOre, -50_000);
+  assert.equal(m.tax[0].remainingOre, 256_000);
+});
+
+test('negativ moms (återbetalningsår) ger ingen momsrad', () => {
+  const m = companyMoney({ ...base, expenseRows: costs(['2026-02-01', 'Leverantör AB', 12500, 25]) });
+  assert.deepEqual(m.vat, []);
+});

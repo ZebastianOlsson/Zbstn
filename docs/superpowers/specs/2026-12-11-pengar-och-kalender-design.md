@@ -119,6 +119,9 @@ Alla belopp är i öre. `today` är ÅÅÅÅ-MM-DD. `currentYear` är året i `t
   - `skattKvar(år) = max(0, uppskattad(år) − betald(år))`.
   - Äldre år räknas inte. De anses avslutade när slutskatten är satt.
 - **Fritt att använda** = saldo − summan av `momsKvar` − summan av `skattKvar`. Värdet får vara negativt.
+  När det finns ett saldo räknas bara Skatt-rader med datum på eller före saldots datum som betalda, eftersom saldot
+  är en ögonblicksbild och en senare betalning annars räknas två gånger. Finns det sådana senare rader visar appen
+  en rad: "Skattebetalningar efter ÅÅÅÅ-MM-DD räknas när du skriver in ett nytt saldo." Utan saldo räknas alla rader.
 
 Funktionen tar emot redan tolkade rader och returnerar totalen och delarna, så att vyn kan visa varje del.
 Den läser inget från nätet.
@@ -133,7 +136,7 @@ Fritt att använda                         182 340,00 kr
   Saldo på företagskontot 2026-12-01      300 000,00 kr
   Moms 2026 att betala                    −62 500,00 kr   → Moms
   Bolagsskatt 2026, uppskattad            −55 160,00 kr
-    20,6 % av resultatet 412 000,00 kr, minus betald preliminärskatt 29 712,00 kr
+    20,6 % av resultatet 412 000,00 kr, minus betald skatt 29 712,00 kr
 Uppskattning. Lön, arbetsgivaravgifter och annat som inte finns i appen räknas inte. Stäm av med Eva.
 ```
 
