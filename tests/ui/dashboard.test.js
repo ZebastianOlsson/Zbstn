@@ -840,11 +840,12 @@ const BALANCE_OK = [BALANCE_HEADER, [serial('2026-12-01'), 300000]];
 const TAX_OK = [TAX_HEADER, [serial('2026-06-12'), 100, 'Preliminärskatt', 2026], ['2026-02-12', '1 000,00 kr', '  MOMS ', 2025]];
 const MISSING_TAB = { status: 400, json: { error: { message: 'Unable to parse range: Skatt!A1:Z' } } };
 /** Svarar per flik: Saldo, Skatt och Dagbok för sig, och kostnaderna på alla andra. En flik som är null saknas i arket. */
-const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK } = {}) => (req) => {
+const CALENDAR_HEADER = ['Datum', 'Vad', 'Klar', 'Länk', 'Anteckning'];
+const moneySheets = ({ saldo = BALANCE_OK, skatt = TAX_OK, kalender = [CALENDAR_HEADER] } = {}) => (req) => {
   const url = decodeURIComponent(req.url);
-  const tab = ['Saldo', 'Skatt', 'Dagbok'].find((name) => url.includes(`'${name}'`));
+  const tab = ['Saldo', 'Skatt', 'Dagbok', 'Bolagskalender'].find((name) => url.includes(`'${name}'`));
   if (tab === undefined) return { json: { values: COSTS } };
-  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER] }[tab];
+  const values = { Saldo: saldo, Skatt: skatt, Dagbok: [DIARY_HEADER], Bolagskalender: kalender }[tab];
   return values === null ? MISSING_TAB : { json: { values } };
 };
 const moneyDone = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__money[data-money="${state}"]`).waitFor();
@@ -1002,5 +1003,95 @@ test('Pengar i bolaget: kvittomappen listas en gång', async (t) => {
   const app = await open(t, { drive: 'connected', sheets: moneySheets() });
   await moneyDone(app.page);
   assert.equal(driveCalls(app).length, 1);
+  assert.deepEqual(app.errors, []);
+});
+
+
+// ---- Kommande datum (Drive: fliken Bolagskalender) ----
+
+const calendarDone = (page, state = 'ok') => page.locator(`.zb-dash[data-state="ready"] .zb-dash__calendar[data-calendar="${state}"]`).waitFor();
+const calendarText = async (page) => text(await page.locator('.zb-dash__calendar').innerText());
+const CALENDAR_ROWS = [
+  CALENDAR_HEADER,
+  [serial('2026-12-23'), 'Deklarera moms', '', 'https://example.com/moms', 'Påhittad anteckning'],
+  [serial('2026-11-20'), 'Betala skatt', 'FALSE', 'javascript:alert(1)', ''],
+  ['2026-12-03', 'Ring Eva', '', '', ''],
+  ['2026-12-10', 'Klar sak', true, '', ''],
+  ['2027-03-01', 'Långt fram', '', '', ''],
+  ['2027-04-01', 'Ännu längre fram', '', '', ''],
+];
+
+test('Kommande datum: ordning, texter, stilar och "N datum senare"', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: CALENDAR_ROWS }) });
+  await calendarDone(app.page);
+  const items = app.page.locator('.zb-dash__calendar li');
+  assert.equal(await items.count(), 3);
+  const first = text(await items.nth(0).innerText());
+  assert.ok(first.startsWith('2026-11-20 13 dagar sedan Betala skatt'), first);
+  assert.ok(text(await items.nth(1).innerText()).startsWith('2026-12-03 idag Ring Eva'));
+  const third = text(await items.nth(2).innerText());
+  assert.ok(third.startsWith('2026-12-23 om 20 dagar Deklarera moms Öppna'), third);
+  assert.ok(third.endsWith('Påhittad anteckning'), third);
+  assert.equal(await app.page.locator('.zb-dash__calendar .zb-dash__date--overdue').count(), 1);
+  assert.equal(await items.nth(0).locator('.zb-dash__date--overdue').count(), 1);
+  assert.equal(await app.page.locator('.zb-dash__calendar .zb-dash__date--soon').count(), 1);
+  assert.equal(await items.nth(1).locator('.zb-dash__date--soon').count(), 1);
+  const body = await calendarText(app.page);
+  assert.ok(body.startsWith('Kommande datum'), body);
+  assert.ok(body.includes('2 datum senare.'), body);
+  assert.ok(!body.includes('Klar sak'));
+  assert.deepEqual(app.errors, []);
+});
+
+test('Kommande datum: Öppna finns bara för https och öppnas i en ny flik med noopener', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: CALENDAR_ROWS }) });
+  await calendarDone(app.page);
+  const links = app.page.locator('.zb-dash__calendar a');
+  assert.equal(await links.count(), 1);
+  assert.equal(text(await links.first().innerText()), 'Öppna');
+  assert.equal(await links.first().getAttribute('href'), 'https://example.com/moms');
+  assert.equal(await links.first().getAttribute('target'), '_blank');
+  assert.match(await links.first().getAttribute('rel'), /noopener/);
+  assert.deepEqual(app.errors, []);
+});
+
+test('Kommande datum: saknad flik, inga datum och radfel', async (t) => {
+  const missing = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: null }) });
+  await calendarDone(missing.page, 'missing_tab');
+  assert.ok((await calendarText(missing.page)).includes('Skapa fliken Bolagskalender i kalkylarket med rubrikerna Datum och Vad.'));
+  const none = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: [CALENDAR_HEADER, ['2027-06-01', 'Långt fram', '', '', '']] }) });
+  await calendarDone(none.page);
+  const body = await calendarText(none.page);
+  assert.ok(body.includes('Inga datum de närmaste 60 dagarna.'), body);
+  assert.ok(body.includes('1 datum senare.'), body);
+  const bad = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: [CALENDAR_HEADER, ['tisdag', 'Något', '', '', '']] }) });
+  await calendarDone(bad.page);
+  assert.ok((await calendarText(bad.page)).includes('Rad 2 i fliken Bolagskalender: '));
+  const headers = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: [['Datum']] }) });
+  await calendarDone(headers.page, 'missing_headers');
+  assert.ok((await calendarText(headers.page)).includes('Fliken Bolagskalender saknar rubrikerna: Vad.'));
+  for (const app of [missing, none, bad, headers]) assert.deepEqual(app.errors, []);
+});
+
+test('Kommande datum: ritas även när Kostnader svarar med fel, och utan Drive finns ingen ruta', async (t) => {
+  const failing = await open(t, {
+    drive: 'connected',
+    sheets: (req) => (decodeURIComponent(req.url).includes("'Bolagskalender'")
+      ? { json: { values: CALENDAR_ROWS } } : { status: 500, json: {} }),
+  });
+  await calendarDone(failing.page);
+  assert.equal(await failing.page.locator('.zb-dash__calendar li').count(), 3);
+  const off = await open(t, { drive: 'disconnected', sheets: moneySheets({ kalender: CALENDAR_ROWS }) });
+  await costsReady(off.page, 'not_connected');
+  assert.equal(await off.page.getByText('Kommande datum').count(), 0);
+  assert.equal(await off.page.locator('.zb-dash__calendar:not([hidden])').count(), 0);
+});
+
+test('Kommande datum: Anslut Drive i kostnadsrutan visar kalendern', async (t) => {
+  const app = await open(t, { drive: 'disconnected', sheets: moneySheets({ kalender: CALENDAR_ROWS }) });
+  await costsReady(app.page, 'not_connected');
+  await app.page.locator('.zb-dash__drive').first().getByRole('button', { name: 'Anslut Drive' }).click();
+  await calendarDone(app.page);
+  assert.equal(await app.page.locator('.zb-dash__calendar li').count(), 3);
   assert.deepEqual(app.errors, []);
 });

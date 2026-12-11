@@ -112,6 +112,24 @@ Exempel:
 | 2026-02-12 | 1 000,00 kr | Moms | 2025 |
 | 2026-06-12 | 100,00 kr | Preliminärskatt | 2026 |
 
+## Fliken Bolagskalender
+
+Översikt visar **Kommande datum** från fliken **Bolagskalender** i samma kalkylark: det som ska göras och när, till exempel en momsdeklaration eller ett möte med redovisningskonsulten. Appen skriver aldrig i arket.
+
+- Rubrikerna **Datum** och **Vad** krävs och står på första raden. **Klar**, **Länk** och **Anteckning** är valfria.
+- Datum kan vara ett datum i arket eller text som 2026-12-23.
+- **Klar** kan vara en kryssruta eller text som `x`. Allt ifyllt räknas som klart, utom tomt, `FALSE` och `nej`. Klara rader visas inte.
+- **Länk** visas som Öppna och måste börja med `https://`. Andra adresser ignoreras.
+- Översikt visar passerade datum först, sedan de närmaste 60 dagarna, och räknar resten ("3 datum senare."). Datum de närmaste två veckorna markeras med gult och passerade med rött.
+- Saknas fliken eller rubrikerna, eller går en rad inte att läsa, visar Översikt vad som ska göras, med radnummer.
+
+Exempel:
+
+| Datum | Vad | Klar | Länk | Anteckning |
+| --- | --- | --- | --- | --- |
+| 2026-12-23 | Deklarera moms | | https://example.com/moms | Påhittad anteckning |
+| 2026-11-20 | Möte med Eva | x | | |
+
 ## Utländska köp i fliken Kostnader
 
 Fliken Kostnader kan ha en valfri kolumn **Utländskt köp** med värdet `EU` eller `Utanför EU`. Rubriken måste stavas exakt så. Beloppet är utan svensk moms, momssatsen ska vara 25, och appen räknar den omvända momsen själv. Kolumnen är bara för **tjänster**, till exempel licenser och prenumerationer. Varor som köps från utlandet hanteras inte, så stäm av dem med din redovisningskonsult.

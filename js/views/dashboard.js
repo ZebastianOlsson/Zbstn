@@ -11,7 +11,7 @@ import { loadExpenses } from '../expenseData.js';
 import { loadDiary } from '../diaryData.js';
 import { barChart } from './charts.js';
 import { driveState } from './driveState.js';
-import { moneySection } from './dashboardCompany.js';
+import { moneySection, calendarSection } from './dashboardCompany.js';
 
 const NO_TIME = 'Ingen tid registrerad än.';
 const BILLED = { key: 'billed', label: 'Fakturerad', cssVar: '--zb-chart-billed' };
@@ -59,6 +59,7 @@ export async function render(el, { api, google, today }) {
     root.dataset.state = 'ready';
     readCosts(holders, data.invoices); // Översikt väntar inte på Google
     readDiary();
+    calendarSection(holders.calendar, { today, api, google });
   }
 
   /**
@@ -119,7 +120,7 @@ export async function render(el, { api, google, today }) {
     }
     if (result.status !== 'ok') {
       const box = (alert) => h('div', { class: 'zb-card zb-dash__drive' }, driveState(result, {
-        google, reload: () => { readDiary(); return readCosts(holders, invoices); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
+        google, reload: () => { readDiary(); calendarSection(holders.calendar, { today, api, google }); return readCosts(holders, invoices); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
       }));
       costs.replaceChildren(box(true));
       chart.replaceChildren(box(false)); // samma läge en gång till, utan att läsas upp igen
@@ -222,6 +223,7 @@ function draw(root, { entries, invoices }, today) {
     costs: h('div', { class: 'zb-dash__costs', role: 'region', 'aria-label': 'Kostnader och resultat' }),
     chart: h('div', { class: 'zb-dash__resultchart' }),
     money: h('section', { class: 'zb-dash__section zb-dash__money', 'aria-labelledby': 'zb-dash-pengar-i-bolaget', hidden: true }),
+    calendar: h('section', { class: 'zb-dash__section zb-dash__calendar', 'aria-labelledby': 'zb-dash-kommande-datum', hidden: true }),
   };
 
   root.replaceChildren(
@@ -229,6 +231,7 @@ function draw(root, { entries, invoices }, today) {
     cards,
     holders.costs,
     holders.money,
+    holders.calendar,
     billingSection,
     section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
     section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),

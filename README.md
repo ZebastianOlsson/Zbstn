@@ -2,7 +2,7 @@
 
 Tidrapportering, fakturering och kostnader för ett enmansbolag – https://zebastianolsson.github.io/Zbstn/
 
-Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Översikt (startsidan, med kort, diagram och vad som återstår att fakturera, och kostnader och resultat i år när Drive är anslutet), Tid, Import, Fakturor, Kostnader (kostnaderna och kvittona från Drive, per månad eller år och kategori, med det som behöver rättas), Moms (rutorna till momsdeklarationen för ett år, räknade från fakturorna och, när Drive är anslutet, kostnaderna, med länkar till raderna), Kunder och Inställningar.
+Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Översikt (startsidan, med kort, diagram och vad som återstår att fakturera, och, när Drive är anslutet, kostnader och resultat i år, Pengar i bolaget (saldot minus moms och bolagsskatt som ännu inte är betalda) och Kommande datum från fliken Bolagskalender), Tid, Import, Fakturor, Kostnader (kostnaderna och kvittona från Drive, per månad eller år och kategori, med det som behöver rättas), Moms (rutorna till momsdeklarationen för ett år, räknade från fakturorna och, när Drive är anslutet, kostnaderna, med länkar till raderna), Kunder och Inställningar.
 
 - Webbapp av vanliga ES-moduler, utan ramverk och utan byggsteg. Publiceras med GitHub Pages från `main`.
 - Inloggning och data: Supabase. Riktiga kunder, priser, timmar och fakturor finns bara där, aldrig i repot.
@@ -32,7 +32,7 @@ Att tänka på när skripten körs:
 
 ## Google Drive
 
-Kostnaderna och kvittona läses direkt från ägarens Google Drive, och appen kan också skapa nya filer i de mappar ägaren väljer (fakturor och säkerhetskopior). Appens kod ändrar eller raderar aldrig något i Drive. Engångsinställningen hos Google (projekt, klient-id och samtyckesskärm) beskrivs i [docs/google-drive.md](docs/google-drive.md). Klient-id:t läggs i `config.js` som `googleClientId`, och länkarna till kalkylarket och kvittomappen klistras in under Inställningar.
+Kostnaderna och kvittona läses direkt från ägarens Google Drive, och appen kan också skapa nya filer i de mappar ägaren väljer (fakturor och säkerhetskopior). Appens kod ändrar eller raderar aldrig något i Drive. Engångsinställningen hos Google (projekt, klient-id och samtyckesskärm) beskrivs i [docs/google-drive.md](docs/google-drive.md). Klient-id:t läggs i `config.js` som `googleClientId`, och länkarna till kalkylarket och kvittomappen klistras in under Inställningar. Flikarna Saldo och Skatt ger Pengar i bolaget i Översikt, och fliken Bolagskalender ger Kommande datum (se samma dokument).
 
 Import kan också hämta dagboken från Drive: knappen **Hämta från Dagbok** läser kalkylarkets flik Dagbok och visar de dagar som appen inte har tid för i förhandsgranskningen. Inget importeras förrän du väljer det, och när det finns nya dagar visar Översikt en länk till Import. Se [docs/google-drive.md](docs/google-drive.md) för flikens rubriker.
 

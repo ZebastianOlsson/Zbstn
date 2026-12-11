@@ -1,9 +1,11 @@
 // Översikt: avsnittet Pengar i bolaget. Saldot och skatterna läses från flikarna Saldo och Skatt i Drive (companyData.js)
 // och räknas i core/companyMoney.js. Avsnittet ritas bara när Kostnader gick att läsa, med samma rader.
+// Kommande datum läses från fliken Bolagskalender (core/companyCalendar.js) och beror inte på kostnaderna.
 import { h } from '../ui.js';
 import { formatKronor } from '../core/format.js';
 import { companyMoney } from '../core/companyMoney.js';
-import { loadMoneyTabs, BALANCE_TAB, TAX_TAB } from '../companyData.js';
+import { upcoming, daysText } from '../core/companyCalendar.js';
+import { loadMoneyTabs, loadCalendar, BALANCE_TAB, TAX_TAB, CALENDAR_TAB } from '../companyData.js';
 import { driveState } from './driveState.js';
 
 const TITLE_ID = 'zb-dash-pengar-i-bolaget';
@@ -94,4 +96,74 @@ export async function moneySection(holder, ctx) {
   holder.replaceChildren(h('h2', { class: 'zb-h3', id: TITLE_ID }, 'Pengar i bolaget'),
     h('div', { class: 'zb-card zb-dash__moneycard' }, body));
   holder.dataset.money = result.status;
+}
+
+const CAL_TITLE_ID = 'zb-dash-kommande-datum';
+const SOON_DAYS = 14; // så nära eller närmare får datumet varningsstil
+const CAL_MISSING_TAB = 'Skapa fliken Bolagskalender i kalkylarket med rubrikerna Datum och Vad.';
+const calendarGeneration = new WeakMap(); // en äldre läsning får inte skriva över en nyare i samma hållare
+
+const calendarRow = (r) => h('li', { class: 'zb-dash__calrow' },
+  h('span', { class: `zb-dash__date${r.daysLeft < 0 ? ' zb-dash__date--overdue' : r.daysLeft <= SOON_DAYS ? ' zb-dash__date--soon' : ''}` },
+    r.date, ' ', daysText(r.daysLeft)),
+  h('span', { class: 'zb-dash__calwhat' }, r.what),
+  r.link === null ? null : h('a', { class: 'zb-dash__callink', href: r.link, target: '_blank', rel: 'noopener' }, 'Öppna'),
+  r.note === '' ? null : h('span', { class: 'zb-small zb-dash__sub zb-dash__calnote' }, r.note));
+
+function drawCalendar(result, today) {
+  const { overdue, soon, laterCount } = upcoming(result.rows, today);
+  const rows = [...overdue, ...soon];
+  return [
+    rows.length === 0 ? h('p', { class: 'zb-body' }, 'Inga datum de närmaste 60 dagarna.')
+      : h('ul', { class: 'zb-dash__calrows' }, rows.map(calendarRow)),
+    laterCount > 0 ? h('p', { class: 'zb-small zb-dash__sub' }, `${laterCount} datum senare.`) : null,
+    result.problems.length === 0 ? null : h('ul', { class: 'zb-small zb-dash__moneyproblems' },
+      result.problems.map((p) => h('li', {}, `Rad ${p.row} i fliken ${CALENDAR_TAB}: ${p.message}`))),
+  ];
+}
+
+/**
+ * Läser Bolagskalender och ritar Kommande datum i holder. Sätter holder.dataset.calendar till 'loading', 'ok' eller
+ * lägets status. Hållaren är dold tills det finns något att visa: inte inställt och inte anslutet ger ingen ruta
+ * (kostnadsrutan säger redan vad som saknas). ctx = { today, api, google }
+ */
+export async function calendarSection(holder, ctx) {
+  const { api, google, today } = ctx;
+  const mine = (calendarGeneration.get(holder) ?? 0) + 1;
+  calendarGeneration.set(holder, mine);
+  holder.dataset.calendar = 'loading';
+  let result;
+  try {
+    result = await loadCalendar(api, google);
+  } catch (err) {
+    console.error('Bolagskalendern gick inte att läsa', err);
+    result = { status: 'failed' };
+  }
+  if (mine !== calendarGeneration.get(holder) || !holder.isConnected) return;
+  if (result.status === 'not_configured' || result.status === 'not_connected') {
+    holder.hidden = true;
+    holder.replaceChildren();
+    holder.dataset.calendar = result.status;
+    return;
+  }
+  let body;
+  if (result.status === 'ok') {
+    try {
+      body = drawCalendar(result, today);
+    } catch (err) {
+      console.error('Kommande datum gick inte att visa', err);
+      result = { status: 'failed' };
+    }
+  }
+  if (result.status === 'missing_tab') {
+    body = [h('p', { class: 'zb-body' }, CAL_MISSING_TAB)];
+  } else if (result.status !== 'ok') {
+    body = [driveState(result, {
+      google, reload: () => calendarSection(holder, ctx), connectText: 'Anslut Drive för att se kommande datum.', tab: result.tab ?? CALENDAR_TAB,
+    })];
+  }
+  holder.hidden = false;
+  holder.replaceChildren(h('h2', { class: 'zb-h3', id: CAL_TITLE_ID }, 'Kommande datum'),
+    h('div', { class: 'zb-card zb-dash__moneycard' }, body));
+  holder.dataset.calendar = result.status;
 }
