@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resultByMonth, resultCards } from '../../js/core/result.js';
+import { resultByMonth, resultCards, resultForYear } from '../../js/core/result.js';
 import { parseExpenseSheet } from '../../js/core/expenses.js';
 
 const HEADER = ['Datum', 'Leverantör', 'Belopp inkl. moms', 'Momssats'];
@@ -57,4 +57,13 @@ test('januari ger en månad; december ger tolv', () => {
   assert.equal(resultByMonth([], [], '2026-01-15')[0].month, '2026-01');
   assert.equal(resultByMonth([], [], '2026-12-05').length, 12);
   assert.equal(resultByMonth([], [], '2026-12-05')[11].month, '2026-12');
+});
+
+test('resultForYear ger samma som resultCards för innevarande år, och rätt värden för 2025', () => {
+  const invoices = [inv('paid', '2026-02-01', 500000), inv('paid', '2025-12-31', 300000), inv('draft', '2025-05-01', 900000)];
+  const rows = costs(['2026-02-01', 'Leverantör AB', 125, 25], ['2025-12-31', 'Leverantör AB', 1000, 25]);
+  const cards = resultCards(invoices, rows, '2026-12-05');
+  assert.deepEqual(resultForYear(invoices, rows, '2026'),
+    { revenueOre: cards.revenueYearOre, costOre: cards.costYearOre, resultOre: cards.resultYearOre });
+  assert.deepEqual(resultForYear(invoices, rows, '2025'), { revenueOre: 300000, costOre: 80000, resultOre: 220000 });
 });

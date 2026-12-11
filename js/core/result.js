@@ -20,15 +20,21 @@ export function resultByMonth(invoices, rows, today) {
   return months;
 }
 
+// Intäkter, kostnader och resultat för ett helt år (framtida datum inklusive).
+export function resultForYear(invoices, rows, year) {
+  const rev = revenueOre(invoices, year);
+  const cost = expenseTotals(rows, { year }).exOre;
+  return { revenueOre: rev, costOre: cost, resultOre: rev - cost };
+}
+
 // Kostnaden gäller hela året, framtida datum inklusive. Felrader räknas oavsett datum.
 export function resultCards(invoices, rows, today) {
-  const year = today.slice(0, 4);
-  const revenueYearOre = revenueOre(invoices, year);
-  const costYearOre = expenseTotals(rows, { year }).exOre;
+  const { revenueOre: revenueYearOre, costOre: costYearOre, resultOre: resultYearOre } =
+    resultForYear(invoices, rows, today.slice(0, 4));
   return {
     revenueYearOre,
     costYearOre,
-    resultYearOre: revenueYearOre - costYearOre,
+    resultYearOre,
     errorCount: rows.filter((row) => !isCounted(row)).length,
   };
 }
