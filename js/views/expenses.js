@@ -1,31 +1,39 @@
 // Kostnader: månadens eller årets kostnader från arket i Drive, med summering, kategorier, kvitton och en lista över
 // det som behöver rättas. Allt läses från Drive varje gång sidan ritas (expenseData.js); ingenting sparas här.
 import { h, busy } from '../ui.js';
-import { formatKronor, monthName } from '../core/format.js';
+import { formatKronor, monthName, parseIsoDate } from '../core/format.js';
 import { loadExpenses } from '../expenseData.js';
 import { FLAG_TEXT, inPeriod, expenseTotals, byCategory } from '../core/expenses.js';
 import { driveState } from './driveState.js';
 
 const MONTH = /^([0-9]{4})-(0[1-9]|1[0-2])$/;
 const YEAR = /^[0-9]{4}$/;
+const RANGE = 'intervall'; // valet i År när adressen har ett datumintervall
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const money = (ore) => (ore === null || ore === undefined ? '' : formatKronor(ore));
 const count = (n) => `${n} ${n === 1 ? 'kostnad' : 'kostnader'}`;
 let nextId = 0;
 
-/** m=ÅÅÅÅ-MM (förval innevarande månad) eller ar=ÅÅÅÅ, som tar över. */
+/**
+ * till=ÅÅÅÅ-MM-DD, med eller utan fran=, visar ett datumintervall (räkenskapsåret från Översikt och Moms) och går före de
+ * andra. Annars m=ÅÅÅÅ-MM (förval innevarande månad) eller ar=ÅÅÅÅ, som tar över.
+ */
 function periodOf(params, today) {
+  const to = parseIsoDate(params.till ?? '');
+  if (to !== null) return { year: to.slice(0, 4), month: null, range: { from: parseIsoDate(params.fran ?? '') ?? undefined, to } };
   if (YEAR.test(params.ar ?? '')) return { year: params.ar, month: null };
   const month = MONTH.test(params.m ?? '') ? params.m : today.slice(0, 7);
   return { year: month.slice(0, 4), month };
 }
 
-const periodText = (p) => (p.month ? `${monthName(Number(p.month.slice(5, 7)))} ${p.year}` : p.year);
+const rangeText = ({ from, to }) => (from ? `${from} – ${to}` : `till och med ${to}`);
+const periodText = (p) => (p.range ? rangeText(p.range) : p.month ? `${monthName(Number(p.month.slice(5, 7)))} ${p.year}` : p.year);
 
 /** Adressen till en period och ett kategorifilter. */
 function hrefFor(period, category = '') {
-  const query = new URLSearchParams(period.month ? { m: period.month } : { ar: period.year });
+  const query = new URLSearchParams(period.range ? { ...(period.range.from ? { fran: period.range.from } : {}), till: period.range.to }
+    : period.month ? { m: period.month } : { ar: period.year });
   if (category) query.set('kategori', category);
   return `#/kostnader?${query}`;
 }
@@ -45,7 +53,7 @@ const receiptHref = (file) => file.webViewLink ?? `https://drive.google.com/file
 const receiptLink = (file) => h('a', { href: receiptHref(file), target: '_blank', rel: 'noopener' }, file.name);
 const folderNote = (file) => (file.folderPath ? ` (${file.folderPath})` : '');
 
-/** ctx = { api, google, navigate, params: { m?, ar?, kategori?, visa? }, today } */
+/** ctx = { api, google, navigate, params: { m?, ar?, fran?, till?, kategori?, visa? }, today } */
 export async function render(el, { api, google, navigate, params, today }) {
   const period = periodOf(params, today);
   const category = params.kategori ?? '';
@@ -70,13 +78,15 @@ export async function render(el, { api, google, navigate, params, today }) {
   function fillYears(rows) {
     const years = new Set([period.year, today.slice(0, 4)]);
     for (const row of rows) if (row.date) years.add(row.date.slice(0, 4));
-    yearSelect.replaceChildren(...[...years].sort().reverse().map((y) => h('option', { value: y }, y)));
-    yearSelect.value = period.year;
+    yearSelect.replaceChildren(...[
+      period.range ? h('option', { value: RANGE }, capitalize(rangeText(period.range))) : null,
+      ...[...years].sort().reverse().map((y) => h('option', { value: y }, y))].filter(Boolean));
+    yearSelect.value = period.range ? RANGE : period.year;
   }
 
   function go() {
-    const next = monthSelect.value ? { year: yearSelect.value, month: `${yearSelect.value}-${monthSelect.value}` }
-      : { year: yearSelect.value, month: null };
+    const year = yearSelect.value === RANGE ? period.year : yearSelect.value; // en månad lämnar intervallet
+    const next = monthSelect.value ? { year, month: `${year}-${monthSelect.value}` } : { year, month: null };
     navigate(hrefFor(next, category));
   }
 
@@ -113,7 +123,7 @@ export async function render(el, { api, google, navigate, params, today }) {
   }
 
   function draw({ rows, unmatchedReceipts }) {
-    const filter = period.month ? { month: period.month } : { year: period.year };
+    const filter = period.range ? { range: period.range } : period.month ? { month: period.month } : { year: period.year };
     const shown = rows.filter((r) => inPeriod(r, { ...filter, category }))
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.rowNumber - a.rowNumber));
     const fix = rows.filter((r) => r.flags.length > 0);
@@ -128,7 +138,7 @@ export async function render(el, { api, google, navigate, params, today }) {
     }
     if (shown.length === 0) {
       parts.push(h('p', { class: 'zb-body zb-dash__empty' },
-        `Inga kostnader i ${periodText(period)}${category ? ` med kategorin ${category}` : ''}.`));
+        `Inga kostnader ${period.range ? '' : 'i '}${periodText(period)}${category ? ` med kategorin ${category}` : ''}.`));
     } else {
       parts.push(summary(totals, skipped), categories(byCategory(rows, filter)), section('Kostnadsrader', table(shown)));
     }

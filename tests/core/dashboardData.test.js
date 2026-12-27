@@ -27,7 +27,7 @@ test('toDashEntry: läget följer fakturans status', () => {
   assert.equal(toDashEntry(row({ invoice_id: 7, invoices: null })).state, 'billed');
 });
 
-test('loadDashboard: en selectAll på tiden med projekt, kund och faktura, och en på invoice_list', async () => {
+test('loadDashboard: en selectAll på tiden med projekt, kund och faktura, en på invoice_list och räkenskapsåret', async () => {
   const calls = [];
   const invoices = [{ id: 5, customer_id: 1, status: 'issued', total_ore: 100 }];
   const api = {
@@ -35,10 +35,16 @@ test('loadDashboard: en selectAll på tiden med projekt, kund och faktura, och e
       calls.push([table, query]);
       return table === 'time_entries' ? [row()] : invoices;
     },
-    select: () => assert.fail('select ska inte användas, listorna kan bli längre än en sida'),
+    // Bara inställningen: listorna kan bli längre än en sida och läses med selectAll.
+    select: async (table) => {
+      assert.equal(table, 'company_settings');
+      return [{ first_fiscal_year_start: '2026-11-10', first_fiscal_year_end: '2027-02-28' }];
+    },
   };
   const data = await loadDashboard(api);
-  assert.deepEqual(data, { entries: [toDashEntry(row())], invoices });
+  assert.deepEqual(data, {
+    entries: [toDashEntry(row())], invoices, fiscalSetting: { start: '2026-11-10', end: '2027-02-28' },
+  });
   assert.deepEqual(calls.map(([table]) => table).sort(), ['invoice_list', 'time_entries']);
   const timeQuery = calls.find(([table]) => table === 'time_entries')[1];
   assert.ok(timeQuery.startsWith(DASH_TIME_SELECT), timeQuery);

@@ -1,5 +1,6 @@
 // Underlaget för Översikt: tidposter och fakturor från databasen. Siffrorna räknas i core/dashboard.js.
 import { entryState } from './core/dashboard.js';
+import { readFiscalSetting } from './fiscalData.js';
 
 /** Tidposten med projektets och kundens pris, kundens namn och fakturans status (supabase/02_fakturering.sql). */
 export const DASH_TIME_SELECT = 'select=id,date,minutes,project_id,'
@@ -29,12 +30,13 @@ export function toDashEntry(r) {
 
 /**
  * All tid och alla fakturor, sida för sida (selectAll).
- * @returns {Promise<{ entries: import('./core/dashboard.js').DashEntry[], invoices: object[] }>}
+ * @returns {Promise<{ entries: import('./core/dashboard.js').DashEntry[], invoices: object[], fiscalSetting: { start: string, end: string }|null }>}
  */
 export async function loadDashboard(api) {
-  const [rows, invoices] = await Promise.all([
+  const [rows, invoices, fiscal] = await Promise.all([
     api.selectAll('time_entries', `${DASH_TIME_SELECT}&order=id`),
     api.selectAll('invoice_list', `${INVOICE_SELECT}&order=id`),
+    readFiscalSetting(api),
   ]);
-  return { entries: rows.map(toDashEntry), invoices };
+  return { entries: rows.map(toDashEntry), invoices, fiscalSetting: fiscal.setting };
 }

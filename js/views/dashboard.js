@@ -1,4 +1,4 @@
-// Översikt: startsidan med kort, tre diagram och två tabeller. Siffrorna kommer från core/dashboard.js och, för
+// Översikt: startsidan med Att göra, kort, två tabeller och tre diagram (hopfällda från början). Siffrorna kommer från core/dashboard.js och, för
 // kostnader och resultat, core/result.js. Varje siffra länkar till de poster den räknats fram ur (Tid, Fakturor,
 // Ny faktura eller Kostnader, filtrerat i adressen). Kostnaderna läses från Drive när databasens del är ritad.
 import { h, showError, errorText } from '../ui.js';
@@ -13,6 +13,8 @@ import { barChart } from './charts.js';
 import { driveState } from './driveState.js';
 import { moneySection, calendarSection, forecastSection } from './dashboardCompany.js';
 import { assignmentsSection } from './dashboardAssignments.js';
+import { todoSection } from './dashboardTodo.js';
+import { fiscalYearOf } from '../core/fiscalYear.js';
 
 const NO_TIME = 'Ingen tid registrerad än.';
 const BILLED = { key: 'billed', label: 'Fakturerad', cssVar: '--zb-chart-billed' };
@@ -21,6 +23,12 @@ const HOURS = { key: 'minutes', label: 'Timmar', cssVar: '--zb-green' };
 const REVENUE = { key: 'revenue', label: 'Intäkter', cssVar: '--zb-chart-revenue' };
 const COSTS = { key: 'costs', label: 'Kostnader', cssVar: '--zb-chart-costs' };
 const RESULT_CHART = 'Intäkter och kostnader per månad i år';
+const RESULT_CHART_FISCAL = 'Intäkter och kostnader per månad, räkenskapsåret';
+const CHARTS_KEY = 'zb.charts'; // 'open' när ägaren har fällt ut diagrammen
+const CONNECT_TEXT = 'Drive är inte anslutet, så det här visas inte: kostnader och resultat, Pengar i bolaget, Prognos och mål, '
+  + 'Kommande datum och Uppdrag. Anslutningen gäller ungefär en timme i taget.';
+const EXPIRED = new Set(['not_connected', 'expired', 'denied', 'popup']); // Drive behöver anslutas igen
+const ALSO_MISSING = 'Pengar i bolaget och Prognos och mål visas inte heller, eftersom de räknar med kostnaderna.';
 const READING = 'Läser kostnader från Drive…';
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -57,12 +65,17 @@ export async function render(el, { api, google, today }) {
     }
     if (!root.isConnected) return;
     const holders = draw(root, data, today);
+    const shared = { entries: data.entries, today, api, google };
+    const readCompany = () => {
+      calendarSection(holders.calendar, { ...shared, onResult: holders.todo.setCalendar })
+        .catch((err) => console.error('Kalendern gick inte att visa', err));
+      assignmentsSection(holders.assignments, { ...shared, onResult: holders.todo.setAssignments })
+        .catch((err) => console.error('Uppdragen gick inte att visa', err));
+    };
     root.dataset.state = 'ready';
-    readCosts(holders, data.invoices, data.entries); // Översikt väntar inte på Google
+    readCosts(holders, data, readCompany); // Översikt väntar inte på Google
     readDiary();
-    calendarSection(holders.calendar, { today, api, google }).catch((err) => console.error('Kalendern gick inte att visa', err));
-    assignmentsSection(holders.assignments, { entries: data.entries, today, api, google })
-      .catch((err) => console.error('Uppdragen gick inte att visa', err));
+    readCompany();
   }
 
   /**
@@ -96,7 +109,8 @@ export async function render(el, { api, google, today }) {
    * Kostnaderna från Drive, i raden under korten och i diagrammet. Utan dem visas aldrig ett resultat, utan en
    * ruta som säger vad som saknas (driveState).
    */
-  async function readCosts(holders, invoices, entries) {
+  async function readCosts(holders, data, readCompany) {
+    const { invoices, entries, fiscalSetting } = data;
     const { costs, chart, money, forecast } = holders;
     for (const [holder, key] of [[money, 'money'], [forecast, 'forecast']]) {
       holder.hidden = true;
@@ -117,9 +131,9 @@ export async function render(el, { api, google, today }) {
     if (!costs.isConnected) return;
     if (result.status === 'ok') {
       try {
-        drawCosts(holders, invoices, result.rows, today);
-        moneySection(money, { invoices, expenseRows: result.rows, today, api, google }); // ritar själv, väntas inte på
-        forecastSection(forecast, { entries, invoices, expenseRows: result.rows, today, api, google })
+        drawCosts(holders, invoices, result.rows, today, fiscalYearOf(fiscalSetting, today));
+        moneySection(money, { invoices, expenseRows: result.rows, today, fiscalSetting, api, google }); // ritar själv, väntas inte på
+        forecastSection(forecast, { entries, invoices, expenseRows: result.rows, today, fiscalSetting, api, google })
           .catch((err) => console.error('Prognosen gick inte att visa', err)); // likadant
       } catch (err) {
         console.error('Kostnaderna gick inte att visa', err);
@@ -127,52 +141,65 @@ export async function render(el, { api, google, today }) {
       }
     }
     if (result.status !== 'ok') {
-      const box = (alert) => h('div', { class: 'zb-card zb-dash__drive' }, driveState(result, {
-        google, reload: () => {
-          readDiary(); calendarSection(holders.calendar, { today, api, google });
-          assignmentsSection(holders.assignments, { entries, today, api, google }).catch((err) => console.error('Uppdragen gick inte att visa', err));
-          return readCosts(holders, invoices, entries); }, connectText: 'Anslut Drive för att se kostnader och resultat.', alert,
-      }));
-      costs.replaceChildren(box(true));
-      chart.replaceChildren(box(false)); // samma läge en gång till, utan att läsas upp igen
+      const reload = () => {
+        readDiary();
+        readCompany();
+        return readCosts(holders, data, readCompany);
+      };
+      const box = (alert, connectText, note = null) => h('div', { class: 'zb-card zb-dash__drive' },
+        driveState(result, { google, reload, connectText, alert }), note === null ? null : h('p', { class: 'zb-small zb-dash__sub' }, note));
+      // Rutan säger vad som saknas på sidan, så att avsnitten inte försvinner utan förklaring.
+      const note = result.status === 'not_connected' || result.status === 'not_configured' ? null
+        : result.status === 'error' && EXPIRED.has(result.error.code) ? CONNECT_TEXT : ALSO_MISSING;
+      costs.replaceChildren(box(true, CONNECT_TEXT, note));
+      chart.replaceChildren(box(false, 'Anslut Drive för att se kostnader och resultat.')); // samma läge en gång till, utan att läsas upp igen
     }
     root.dataset.costs = result.status;
   }
   await load();
 }
 
-/** Korten Kostnader i år och Resultat i år, och diagrammet med intäkter och kostnader per månad. */
-function drawCosts({ costs, chart }, invoices, rows, today) {
-  const year = today.slice(0, 4);
-  const c = resultCards(invoices, rows, today);
-  const costsHref = `#/kostnader?ar=${year}`;
+/**
+ * Korten Kostnader i år och Resultat i år, och diagrammet med intäkter och kostnader per månad. Är räkenskapsåret inte
+ * ett kalenderår gäller allt räkenskapsåret, och länkarna har dess datum. Det första året saknar startdatum i länken,
+ * eftersom allt som är äldre räknas dit.
+ */
+function drawCosts({ costs, chart }, invoices, rows, today, fiscalYear) {
+  const c = resultCards(invoices, rows, today, fiscalYear);
+  const { calendar, label } = fiscalYear;
+  const inYear = calendar ? 'i år' : 'räkenskapsåret';
+  const from = fiscalYear.first ? '' : fiscalYear.start;
+  const costsHref = calendar ? `#/kostnader?ar=${label}` : `#/kostnader?${from ? `fran=${from}&` : ''}till=${fiscalYear.to}`;
+  const revenueHref = calendar ? `#/fakturor?fakturaar=${label}` : `#/fakturor?${from ? `fakturafran=${from}&` : ''}fakturatill=${fiscalYear.to}`;
+  const chartTitle = calendar ? RESULT_CHART : RESULT_CHART_FISCAL;
+  const exVat = [calendar ? null : label, 'exkl. moms'].filter(Boolean);
   costs.replaceChildren(h('div', { class: 'zb-dash__cards' },
     card({
-      title: 'Kostnader i år', href: costsHref, value: formatKronor(c.costYearOre), lines: ['exkl. moms'],
+      title: `Kostnader ${inYear}`, href: costsHref, value: formatKronor(c.costYearOre), lines: exVat,
       extras: c.errorCount > 0
-        ? [extraLink(`#/kostnader?ar=${year}&visa=att-ratta`, `${count(c.errorCount, 'rad behöver', 'rader behöver')} rättas`)] : [],
+        ? [extraLink(`${costsHref}&visa=att-ratta`, `${count(c.errorCount, 'rad behöver', 'rader behöver')} rättas`)] : [],
     }),
     // Resultatet är en skillnad och länkar inte självt; dess två delar länkar till sina rader.
     h('article', { class: 'zb-card zb-dash__card' },
-      h('span', { class: 'zb-label zb-dash__cardtitle' }, 'Resultat i år'),
+      h('span', { class: 'zb-label zb-dash__cardtitle' }, `Resultat ${inYear}`),
       h('span', { class: 'zb-dash__value' }, formatKronor(c.resultYearOre)),
-      h('span', { class: 'zb-small zb-dash__sub' }, 'exkl. moms'),
+      exVat.map((line) => h('span', { class: 'zb-small zb-dash__sub' }, line)),
       h('span', { class: 'zb-small zb-dash__sub zb-dash__parts' },
-        h('a', { href: `#/fakturor?fakturaar=${year}` }, 'Intäkter ', nowrap(formatKronor(c.revenueYearOre))),
+        h('a', { href: revenueHref }, 'Intäkter ', nowrap(formatKronor(c.revenueYearOre))),
         ' · ',
         h('a', { href: costsHref }, 'Kostnader ', nowrap(formatKronor(c.costYearOre)))))));
 
   const holder = h('div', { class: 'zb-dash__chart' });
   chart.replaceChildren(chartCard(holder));
   holder.append(barChart({
-    title: RESULT_CHART, layout: 'grouped', series: [REVENUE, COSTS], formatValue: formatKronor, categoryLabel: 'Månad',
+    title: chartTitle, layout: 'grouped', series: [REVENUE, COSTS], formatValue: formatKronor, categoryLabel: 'Månad',
     noteLabel: 'Resultat', unit: 100, width: holder.clientWidth,
-    bars: resultByMonth(invoices, rows, today).map((m) => {
+    bars: resultByMonth(invoices, rows, today, fiscalYear).map((m) => {
       const name = monthName(Number(m.month.slice(5, 7)));
       const tick = name.slice(0, 3);
       return {
         // Etiketten är bredare än månadens grupp och kan hamna över grannen, så den säger själv vilken månad det är.
-        label: capitalize(name), tick, note: `Resultat ${tick} ${formatKronor(m.resultOre)}`, noteValue: m.resultOre,
+        label: calendar ? capitalize(name) : `${capitalize(name)} ${m.month.slice(0, 4)}`, tick, note: `Resultat ${tick} ${formatKronor(m.resultOre)}`, noteValue: m.resultOre,
         segments: [
           { series: REVENUE.key, value: m.revenueOre, href: `#/fakturor?fakturamanad=${m.month}` },
           { series: COSTS.key, value: m.costOre, href: `#/kostnader?m=${m.month}` },
@@ -183,7 +210,7 @@ function drawCosts({ costs, chart }, invoices, rows, today) {
 }
 
 /** Ritar databasens del. Svarar med platserna där kostnaderna och resultatdiagrammet ritas när Drive lästs. */
-function draw(root, { entries, invoices }, today) {
+function draw(root, { entries, invoices, fiscalSetting }, today) {
   const month = today.slice(0, 7);
   const year = today.slice(0, 4);
   const c = dashboardCards(entries, invoices, today);
@@ -230,7 +257,9 @@ function draw(root, { entries, invoices }, today) {
   const weeklyHolder = h('div', { class: 'zb-dash__chart' });
   const monthlyHolder = h('div', { class: 'zb-dash__chart' });
   const customers = perCustomer(entries, invoices, today);
+  const todo = todoSection({ entries, invoices, today });
   const holders = {
+    todo,
     costs: h('div', { class: 'zb-dash__costs', role: 'region', 'aria-label': 'Kostnader och resultat' }),
     chart: h('div', { class: 'zb-dash__resultchart' }),
     money: h('section', { class: 'zb-dash__section zb-dash__money', 'aria-labelledby': 'zb-dash-pengar-i-bolaget', hidden: true }),
@@ -241,6 +270,7 @@ function draw(root, { entries, invoices }, today) {
 
   root.replaceChildren(
     h('h1', { class: 'zb-h2' }, 'Översikt'),
+    todo.el,
     cards,
     holders.costs,
     holders.money,
@@ -248,10 +278,11 @@ function draw(root, { entries, invoices }, today) {
     holders.calendar,
     holders.assignments,
     billingSection,
-    section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
-    section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),
-    section(RESULT_CHART, holders.chart),
-    section('Per kund', customers.length > 0 ? customerTable(customers, month, toBilling) : empty(NO_TIME), 'zb-dash__customers'));
+    section('Per kund', customers.length > 0 ? customerTable(customers, month, toBilling) : empty(NO_TIME), 'zb-dash__customers'),
+    chartsSection(
+      section('Timmar per vecka', hasTime ? chartCard(weeklyHolder) : empty(NO_TIME)),
+      section('Timmar per månad i år', hasTime ? chartCard(monthlyHolder) : empty(NO_TIME)),
+      section(fiscalYearOf(fiscalSetting, today).calendar ? RESULT_CHART : RESULT_CHART_FISCAL, holders.chart)));
 
   if (!hasTime) return holders;
   // Diagrammen ritas när de ligger på sidan, så att de får sin verkliga bredd från början.
@@ -275,6 +306,19 @@ function draw(root, { entries, invoices }, today) {
     }),
   }));
   return holders;
+}
+
+/**
+ * Diagrammen, hopfällda från början så att sidan blir kort. Valet sparas i webbläsaren. Ett diagram som ritas
+ * hopfällt får sin rätta bredd när det fälls ut (barChart följer bredden).
+ */
+function chartsSection(...sections) {
+  let open = false;
+  try { open = localStorage.getItem(CHARTS_KEY) === 'open'; } catch { /* valet sparas inte */ }
+  const details = h('details', { class: 'zb-dash__charts', open, ontoggle: () => {
+    try { localStorage.setItem(CHARTS_KEY, details.open ? 'open' : 'closed'); } catch { /* valet sparas inte */ }
+  } }, h('summary', { class: 'zb-h3' }, 'Diagram'), h('div', { class: 'zb-dash__chartslist' }, sections));
+  return details;
 }
 
 /** Ett kort. Rubriken, siffran och raderna under är en länk; extras är egna länkar under den. */

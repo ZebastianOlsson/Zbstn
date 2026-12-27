@@ -2,7 +2,7 @@
 
 Tidrapportering, fakturering och kostnader för ett enmansbolag – https://zebastianolsson.github.io/Zbstn/
 
-Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Översikt (startsidan, med kort, diagram och vad som återstår att fakturera, och, när Drive är anslutet, kostnader och resultat i år, Pengar i bolaget (saldot minus moms och bolagsskatt som ännu inte är betalda) och Kommande datum från fliken Bolagskalender), Tid, Import, Fakturor, Kostnader (kostnaderna och kvittona från Drive, per månad eller år och kategori, med det som behöver rättas), Moms (rutorna till momsdeklarationen för ett år, räknade från fakturorna och, när Drive är anslutet, kostnaderna, med länkar till raderna), Kunder och Inställningar.
+Appen låter ägaren föra tid per kund och projekt, importera tid från dagboksanteckningar, hålla kundregister och företagsuppgifter, och skapa, utfärda och kreditera fakturor med PDF. Sidorna är Översikt (startsidan, med Att göra överst, kort, vad som återstår att fakturera och hopfällda diagram, och, när Drive är anslutet, kostnader och resultat i år, Pengar i bolaget (saldot minus moms och bolagsskatt som ännu inte är betalda) och Kommande datum från fliken Bolagskalender), Tid, Import, Fakturor, Kostnader (kostnaderna och kvittona från Drive, per månad eller år och kategori, med det som behöver rättas), Moms (rutorna till momsdeklarationen för ett kalenderår eller räkenskapsår, räknade från fakturorna och, när Drive är anslutet, kostnaderna, med länkar till raderna), Kunder och Inställningar.
 
 - Webbapp av vanliga ES-moduler, utan ramverk och utan byggsteg. Publiceras med GitHub Pages från `main`.
 - Inloggning och data: Supabase. Riktiga kunder, priser, timmar och fakturor finns bara där, aldrig i repot.
@@ -15,20 +15,31 @@ Datan finns bara i Supabase. Sätt upp databasen så här:
 1. Öppna SQL Editor i Supabase-projektet och kör `supabase/01_grund.sql` (New query, klistra in hela filen, Run).
 2. Kör sedan `supabase/02_fakturering.sql` på samma sätt.
 3. Kör sedan `supabase/03_drive.sql` på samma sätt.
-4. Kör sist `supabase/04_drive_spara.sql` på samma sätt.
-5. Skapa kontot under Authentication → Users → Add user.
-6. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
+4. Kör sedan `supabase/04_drive_spara.sql` på samma sätt.
+5. Kör sist `supabase/05_rakenskapsar.sql` på samma sätt.
+6. Skapa kontot under Authentication → Users → Add user.
+7. Stäng av `Allow new users to sign up` under Authentication, så att ingen annan kan skapa konto.
 
 Att tänka på när skripten körs:
 
-- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`, `03_drive.sql` efter båda och `04_drive_spara.sql` efter alla tre.
-- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql`, `03_drive.sql` och `04_drive_spara.sql` bort. Kör därför alltid `02_fakturering.sql`, `03_drive.sql` och sedan `04_drive_spara.sql` igen efter varje körning av `01_grund.sql`.
+- `02_fakturering.sql` ska alltid köras efter `01_grund.sql`, `03_drive.sql` efter båda, `04_drive_spara.sql` efter alla tre och `05_rakenskapsar.sql` sist.
+- Om `01_grund.sql` körs igen tas behörigheterna från `02_fakturering.sql`, `03_drive.sql`, `04_drive_spara.sql` och `05_rakenskapsar.sql` bort. Kör därför alltid alla fyra igen, i nummerordning, efter varje körning av `01_grund.sql`.
 - `03_drive.sql` lägger till kolumnerna för kalkylarkets och kvittomappens Drive-id i inställningarna.
 - `04_drive_spara.sql` lägger till mapparna och API-nyckeln för Spara i Drive samt tabellen som visar vilka fakturor som redan ligger i Drive. Stegen för Google finns i `docs/google-drive.md`.
+- `05_rakenskapsar.sql` lägger till det första räkenskapsårets start och slut i inställningarna.
 - Skripten tål att köras om på live-data. De skapar bara det som saknas, ersätter funktioner, regler och behörigheter, och tar aldrig bort data.
 - `02_fakturering.sql` skapar också den privata Storage-fickan `fakturor` där fakturornas PDF:er sparas.
 - Det är alltid säkert att köra `02_fakturering.sql` igen, även om en tidigare version av filen redan har körts. Den senaste versionen lägger till spärren mot fakturadatum efter idag, sparar bolagets uppgifter på varje utfärdad faktura och kontrollerar PDF:ens sökväg. Kör den en gång till om du körde den före den ändringen. Fakturor som redan utfärdats behåller sina uppgifter; en PDF som skapas för dem senare tar bolagets uppgifter från Inställningar.
-- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`05_…sql` och så vidare), inte i de befintliga.
+- Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/` (`06_…sql` och så vidare), inte i de befintliga.
+
+## Räkenskapsår
+
+Utan inställning räknar appen per kalenderår. Under Inställningar → Räkenskapsår skriver du det första räkenskapsårets start och slut; därefter är varje år tolv månader. Datumen går att ändra när som helst, och då räknas allt om.
+
+- Resultat, Pengar i bolaget, Prognos och mål och Moms följer räkenskapsåret. Betalt i år och timdiagrammen följer kalenderåret.
+- Det som är daterat före det första räkenskapsåret räknas till det första.
+- I flikarna Mål och Skatt är **År** det år som räkenskapsåret slutar i. Skattebetalningar med ett tidigare år räknas till det första räkenskapsåret.
+- Appen klarar inte att räkenskapsåret läggs om senare, efter det första året.
 
 ## Google Drive
 

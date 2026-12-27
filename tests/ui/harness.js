@@ -67,6 +67,7 @@ function parseBody(request) {
  *   till exempel '/rest/v1/customers?select=*'. req = { method, url, path, headers, body, bytes }, där bytes är
  *   kroppen som Buffer (t.ex. en uppladdad PDF) eller null.
  *   Om reply kastar avbryts anropet som ett nätfel. Obesvarade anrop får [].
+ * storage: värden som ligger i localStorage från början, t.ex. { 'zb.charts': 'open' }.
  * now: tidpunkt (Date, ms eller ISO-sträng) som webbläsarens klocka låses till. Tidszonen är Europe/Stockholm.
  * google: inställningar för den påhittade Google (se createFakeGoogle i google.js). googleClientId: klient-id:t i
  *   config.js ('' = inloggningen är inte inställd).
@@ -74,7 +75,7 @@ function parseBody(request) {
  *   anropen till Google.
  */
 export async function openApp({
-  routes = [], session = true, hash = '#/tid', now, google: googleOptions, googleClientId = TEST_GOOGLE_CLIENT_ID,
+  routes = [], session = true, hash = '#/tid', now, google: googleOptions, googleClientId = TEST_GOOGLE_CLIENT_ID, storage = {},
 } = {}) {
   const server = await startServer(googleClientId);
   const google = createFakeGoogle(googleOptions);
@@ -100,6 +101,10 @@ export async function openApp({
       }
     }, JSON.stringify(stored));
   }
+
+  await page.addInitScript((values) => {
+    for (const [key, value] of Object.entries(values)) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+  }, storage);
 
   await page.route('**/*', async (route) => {
     const request = route.request();

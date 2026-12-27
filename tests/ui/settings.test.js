@@ -867,3 +867,52 @@ test('kopia: väljs mappen på samma sida visas Spara i Drive direkt', async (t)
   assert.equal(await card.getByText('Välj en säkerhetskopiemapp under Google Drive för att spara kopian där.').count(), 0);
   assert.match(await card.getByRole('button', { name: 'Ladda ned säkerhetskopia' }).getAttribute('class'), /zb-btn--ghost/);
 });
+
+// ---- Räkenskapsår ----
+
+const fiscalCard = (page) => page.getByRole('region', { name: 'Räkenskapsår' });
+
+test('räkenskapsår: sparas, visar året nu och kan tömmas', async (t) => {
+  const app = await openSettings(t, { upsert: (req) => ({ status: 201, json: [req.body] }) });
+  const region = fiscalCard(app.page);
+  await region.getByText('Appen räknar med kalenderår.').waitFor();
+  await region.getByLabel('Första räkenskapsåret börjar').fill('2026-01-10');
+  await region.getByLabel('Första räkenskapsåret slutar').fill('2026-02-28');
+  await region.getByRole('button', { name: 'Spara räkenskapsår' }).click();
+  await region.getByText('Räkenskapsåret är sparat.').waitFor();
+  await region.getByText('Räkenskapsåret nu: 2026-03-01 – 2027-02-28.').waitFor();
+  await region.getByLabel('Första räkenskapsåret börjar').fill('');
+  await region.getByLabel('Första räkenskapsåret slutar').fill('');
+  await region.getByRole('button', { name: 'Spara räkenskapsår' }).click();
+  await region.getByText('Appen räknar med kalenderår.').waitFor();
+  assert.deepEqual(writes(app).map((r) => r.body), [
+    { first_fiscal_year_start: '2026-01-10', first_fiscal_year_end: '2026-02-28' },
+    { first_fiscal_year_start: null, first_fiscal_year_end: null },
+  ]);
+  assert.deepEqual(app.errors, []);
+});
+
+test('räkenskapsår: ogiltiga datum sparas inte', async (t) => {
+  const app = await openSettings(t);
+  const region = fiscalCard(app.page);
+  await region.getByLabel('Första räkenskapsåret börjar').fill('2026-01-10');
+  await region.getByRole('button', { name: 'Spara räkenskapsår' }).click();
+  await region.getByText('Fyll i både start och slut, eller lämna båda tomma för kalenderår.').waitFor();
+  await region.getByLabel('Första räkenskapsåret slutar').fill('2026-12-30');
+  await region.getByRole('button', { name: 'Spara räkenskapsår' }).click();
+  await region.getByText('Räkenskapsåret måste sluta den sista dagen i en månad.').waitFor();
+  assert.deepEqual(writes(app), []);
+  assert.deepEqual(app.errors, []);
+});
+
+test('räkenskapsår: utan databasfilen 05 fungerar resten av sidan och kortet säger vad som saknas', async (t) => {
+  const app = await openSettings(t);
+  await app.page.route('**/rest/v1/company_settings?select=first_fiscal_year_start*', (route) => route.fulfill({
+    status: 400, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json',
+    body: JSON.stringify({ code: '42703', message: 'column company_settings.first_fiscal_year_start does not exist' }),
+  }));
+  await app.page.reload();
+  await fiscalCard(app.page).getByText('Kör supabase/05_rakenskapsar.sql i Supabase för att kunna ställa in räkenskapsåret.').waitFor();
+  assert.equal(await rateForm(app.page).count(), 1);
+  assert.deepEqual(app.errors, []);
+});

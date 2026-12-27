@@ -111,27 +111,32 @@ const COSTS = [
 /**
  * drive: 'connected' (inställd och ansluten), 'disconnected' (inställd, inte ansluten) eller 'unset' (inga länkar
  * i Inställningar, som i de äldre testerna). sheets: svaret på arket, standard COSTS. googleDrive: svaret på
- * kvittomappens filista, standard en tom mapp.
+ * kvittomappens filista, standard en tom mapp. charts: om diagrammen är utfällda. fiscal: [start, slut] för det första
+ * räkenskapsåret (standard kalenderår). now: klockan.
  */
-async function open(t, { hash = '#/', drive = 'unset', sheets, googleDrive, googleClientId, extraRoutes = [], ...options } = {}) {
+async function open(t, { hash = '#/', drive = 'unset', sheets, googleDrive, googleClientId, charts = 'open', fiscal = null, now = NOW, extraRoutes = [], ...options } = {}) {
   const fake = fakeDb(options);
   const settings = drive === 'unset' ? {} : { google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID };
   const app = await openApp({
-    hash, now: NOW, googleClientId,
+    hash, now, googleClientId, storage: { 'zb.charts': charts },
     google: { sheets: sheets ?? (() => ({ json: { values: COSTS } })), drive: googleDrive },
     routes: [...extraRoutes, ...fake.routes, {
       path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/, reply: () => ({ json: [settings] }),
+    }, {
+      path: /^\/rest\/v1\/company_settings\?select=first_fiscal_year_start,first_fiscal_year_end$/,
+      reply: () => ({ json: fiscal ? [{ first_fiscal_year_start: fiscal[0], first_fiscal_year_end: fiscal[1] }] : [] }),
     }],
   });
   t.after(app.close);
   if (drive === 'connected') {
     await app.page.evaluate(([token, expiresAt]) => sessionStorage.setItem('zb.google', JSON.stringify({ accessToken: token, expiresAt })),
-      [FAKE_GOOGLE_TOKEN, Date.parse(NOW) + 3600_000]);
+      [FAKE_GOOGLE_TOKEN, Date.parse(now) + 3600_000]);
     await app.page.reload();
   }
   return { ...app, db: fake.db };
 }
 
+const ALSO_MISSING = 'Pengar i bolaget och Prognos och mål visas inte heller, eftersom de räknar med kostnaderna.';
 const ready = (page) => page.locator('.zb-dash[data-state="ready"]').waitFor();
 const text = (s) => s.replace(/\s+/g, ' ').trim();
 const card = (page, title) => page.locator('.zb-dash__card', { has: page.locator('.zb-dash__cardtitle', { hasText: new RegExp(`^${title}$`) }) });
@@ -157,7 +162,7 @@ test('översikt: kortens siffror från påhittad tid och fakturor', async (t) =>
   assert.equal(await cardText(page, 'Snitt per arbetsdag'), 'SNITT PER ARBETSDAG 6,25 h 2 dagar denna månad');
 
   assert.deepEqual(await page.locator('.zb-dash h2').allInnerTexts(),
-    ['Att fakturera', 'Timmar per vecka', 'Timmar per månad i år', 'Intäkter och kostnader per månad i år', 'Per kund']);
+    ['Att göra', 'Att fakturera', 'Per kund', 'Timmar per vecka', 'Timmar per månad i år', 'Intäkter och kostnader per månad i år']);
   assert.deepEqual(await cells(page.locator('#att-fakturera tbody tr')), [
     ['november 2026', 'Kund AB', '3 h', '4 000,00 kr', 'Visa tid Fakturera'],
     ['december 2026', 'Exempelbolaget AB', '5 h', '6 000,00 kr', 'Visa tid Fakturera'],
@@ -269,7 +274,7 @@ test('översikt: Obetalt per kund, förra månaden, förra veckan och Visa tid v
 test('översikt: 00:30 svensk tid den 1:a räknar vecka och månad på det svenska datumet', async (t) => {
   // Måndag 2026-06-01 00:30 i Stockholm är söndag 2026-05-31 22:30 UTC: en annan dag, vecka och månad.
   const fake = fakeDb({ entries: [entry(1, '2026-05-31', 120, 10), entry(2, '2026-06-01', 300, 10)], invoices: [] });
-  const app = await openApp({ hash: '#/', now: '2026-05-31T22:30:00Z', routes: fake.routes });
+  const app = await openApp({ storage: { 'zb.charts': 'open' }, hash: '#/', now: '2026-05-31T22:30:00Z', routes: fake.routes });
   t.after(app.close);
   const { page } = app;
   await ready(page);
@@ -590,9 +595,9 @@ test('översikt: utan Drive visas Anslut Drive och inget resultatbelopp, resten 
   await costsReady(page, 'not_connected');
   const boxes = page.locator('.zb-dash__drive');
   assert.equal(await boxes.count(), 2); // raden med korten och diagrammet
-  for (const box of await boxes.all()) {
-    assert.equal(text(await box.innerText()), 'Anslut Drive för att se kostnader och resultat. Anslut Drive');
-  }
+  assert.equal(text(await boxes.nth(0).innerText()), 'Drive är inte anslutet, så det här visas inte: kostnader och resultat, '
+    + 'Pengar i bolaget, Prognos och mål, Kommande datum och Uppdrag. Anslutningen gäller ungefär en timme i taget. Anslut Drive');
+  assert.equal(text(await boxes.nth(1).innerText()), 'Anslut Drive för att se kostnader och resultat. Anslut Drive');
   await noResult(page);
   assert.deepEqual(app.google.requests.filter((r) => r.host === 'sheets.googleapis.com'), []);
   await boxes.first().getByRole('button', { name: 'Anslut Drive' }).click();
@@ -615,7 +620,7 @@ test('översikt: utan Drive visas Anslut Drive och inget resultatbelopp, resten 
   let down = true;
   const failing = await open(t, { drive: 'connected', sheets: () => (down ? { status: 500, json: {} } : { json: { values: COSTS } }) });
   await costsReady(failing.page, 'error');
-  assert.equal(text(await failing.page.locator('.zb-dash__drive').first().innerText()), 'Det gick inte att nå Google Drive. Försök igen');
+  assert.equal(text(await failing.page.locator('.zb-dash__drive').first().innerText()), `Det gick inte att nå Google Drive. Försök igen ${ALSO_MISSING}`);
   await noResult(failing.page);
   down = false;
   await failing.page.locator('.zb-dash__drive').first().getByRole('button', { name: 'Försök igen' }).click();
@@ -623,7 +628,7 @@ test('översikt: utan Drive visas Anslut Drive och inget resultatbelopp, resten 
 
   const headers = await open(t, { drive: 'connected', sheets: () => ({ json: { values: [['Datum', 'Leverantör', 'Belopp inkl. moms']] } }) });
   await costsReady(headers.page, 'missing_headers');
-  assert.equal(text(await headers.page.locator('.zb-dash__drive').first().innerText()), 'Fliken Kostnader saknar rubrikerna: Momssats.');
+  assert.equal(text(await headers.page.locator('.zb-dash__drive').first().innerText()), `Fliken Kostnader saknar rubrikerna: Momssats. ${ALSO_MISSING}`);
   await noResult(headers.page);
   for (const a of [app, unset, noClient, failing, headers]) assert.deepEqual(a.errors, []);
 });
@@ -633,7 +638,7 @@ test('översikt: ett oväntat fel vid läsningen eller ritningen visar Något gi
     await costsReady(app.page, 'failed');
     const boxes = app.page.locator('.zb-dash__drive');
     assert.equal(await boxes.count(), 2);
-    assert.equal(text(await boxes.first().innerText()), 'Något gick fel. Försök igen. Försök igen');
+    assert.equal(text(await boxes.first().innerText()), `Något gick fel. Försök igen. Försök igen ${ALSO_MISSING}`);
     assert.equal(await app.page.getByText('Läser kostnader från Drive…').count(), 0);
     assert.doesNotMatch(await app.page.locator('.zb-dash').innerText(), /Resultat/);
     assert.match(await cardText(app.page, 'Denna vecka'), /13,5 h/);
@@ -757,7 +762,7 @@ test('översikt: inga nya dagar i dagboken ger ingen rad', async (t) => {
   await costsReady(app.page);
   await diaryDone(app.page, 'none');
   assert.equal(await app.page.getByText('i dagboken').count(), 0);
-  assert.equal(await app.page.locator('.zb-dash > :nth-child(2)').evaluate((n) => n.classList.contains('zb-dash__cards')), true);
+  assert.equal(await app.page.locator('.zb-dash > :nth-child(2)').evaluate((n) => n.classList.contains('zb-dash__todo')), true);
   assert.deepEqual(app.errors, []);
 });
 
@@ -1008,7 +1013,7 @@ test('Pengar i bolaget: utan Drive finns inget avsnitt, och kostnadsrutan säger
   await costsReady(disconnected.page, 'not_connected');
   await costsReady(unset.page, 'not_configured');
   for (const app of [disconnected, unset]) {
-    assert.equal(await app.page.getByText('Pengar i bolaget').count(), 0);
+    assert.equal(await app.page.getByRole('heading', { name: 'Pengar i bolaget' }).count(), 0);
     assert.equal(await app.page.locator('.zb-dash__money[hidden]').count(), 1);
     assert.equal(await app.page.locator('.zb-dash__money:not([hidden])').count(), 0);
     assert.deepEqual(app.google.requests.filter((r) => r.host === 'sheets.googleapis.com'), []);
@@ -1115,7 +1120,7 @@ test('Kommande datum: ritas även när Kostnader svarar med fel, och utan Drive 
   assert.equal(await failing.page.locator('.zb-dash__calendar li').count(), 3);
   const off = await open(t, { drive: 'disconnected', sheets: moneySheets({ kalender: CALENDAR_ROWS }) });
   await costsReady(off.page, 'not_connected');
-  assert.equal(await off.page.getByText('Kommande datum').count(), 0);
+  assert.equal(await off.page.getByRole('heading', { name: 'Kommande datum' }).count(), 0);
   assert.equal(await off.page.locator('.zb-dash__calendar:not([hidden])').count(), 0);
 });
 
@@ -1215,7 +1220,7 @@ test('Prognos och mål: utan läsbar flik Kostnader är avsnittet dolt', async (
   });
   await costsReady(app.page, 'error');
   assert.equal(await app.page.locator('.zb-dash__forecast[hidden]').count(), 1);
-  assert.equal(await app.page.getByText('Prognos och mål').count(), 0);
+  assert.equal(await app.page.getByRole('heading', { name: 'Prognos och mål' }).count(), 0);
   const missing = await open(t, { drive: 'connected', sheets: (req) => (decodeURIComponent(req.url).includes("'Kostnader'") ? MISSING_TAB : moneySheets()(req)) });
   await missing.page.locator('.zb-dash[data-state="ready"]:not([data-costs="loading"])').waitFor();
   assert.notEqual(await missing.page.locator('.zb-dash').getAttribute('data-costs'), 'ok');
@@ -1352,5 +1357,97 @@ test('Uppdrag: visar Läser uppdrag från Drive… medan fliken läses', async (
   release();
   await assignmentsDone(page);
   assert.equal(await page.getByText('Läser uppdrag från Drive…').count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+
+// ---- Att göra, diagrammen och räkenskapsåret ----
+
+const todoItems = async (page) => (await page.locator('.zb-dash__todo li').allInnerTexts()).map(text);
+
+test('Att göra: förfallet, nära datum, avslutade månader och uppdrag i ordning, överst på sidan', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: moneySheets({ kalender: CALENDAR_ROWS, uppdrag: ASSIGNMENT_ROWS }) });
+  const { page } = app;
+  await calendarDone(page);
+  await assignmentsDone(page);
+  assert.deepEqual(await todoItems(page), [
+    '1 förfallen faktura 6 000,00 kr inkl. moms',
+    'Betala skatt 2026-11-20, 13 dagar sedan',
+    'Ring Kund AB 2026-12-03, idag',
+    'Fakturera Kund AB för november 2026 3 h, 4 000,00 kr exkl. moms',
+    'Förläng eller ersätt uppdraget Kund AB · Utveckling slutar 2026-12-20, om 17 dagar',
+  ]);
+  const todo = page.locator('.zb-dash__todo');
+  assert.equal(await page.locator('.zb-dash > h1 + .zb-dash__todo + .zb-dash__cards').count(), 1);
+  assert.deepEqual(await todo.locator('a').evaluateAll((as) => as.map((a) => a.getAttribute('href'))),
+    ['#/fakturor?status=unpaid', '#/fakturor/ny?kund=1&m=2026-11']);
+  assert.doesNotMatch(text(await todo.innerText()), /inte med just nu/);
+  assert.deepEqual(app.errors, []);
+});
+
+test('Att göra: utan Drive står det att datum och uppdrag saknas, även när listan är tom', async (t) => {
+  const app = await open(t, { drive: 'disconnected', entries: [], invoices: [] });
+  await costsReady(app.page, 'not_connected');
+  await app.page.locator('.zb-dash__todo', { hasText: 'Datum och uppdrag från Drive är inte med just nu.' }).waitFor();
+  assert.equal(text(await app.page.locator('.zb-dash__todo').innerText()),
+    'Att göra Inget att göra just nu. Datum och uppdrag från Drive är inte med just nu.');
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: en anslutning som gått ut säger vilka avsnitt som saknas', async (t) => {
+  const app = await open(t, { drive: 'connected', sheets: () => ({ status: 401, json: {} }) });
+  await costsReady(app.page, 'error');
+  assert.match(text(await app.page.locator('.zb-dash__drive').first().innerText()), /visas inte: kostnader och resultat, Pengar i bolaget, .*Uppdrag\./);
+  assert.deepEqual(app.errors, []);
+});
+
+test('översikt: diagrammen är hopfällda från början, får rätt bredd när de fälls ut och valet sparas', async (t) => {
+  const app = await open(t, { charts: 'closed' });
+  const { page } = app;
+  await ready(page);
+  const weekly = page.locator('figure[aria-label="Timmar per vecka"]');
+  assert.equal(await weekly.isVisible(), false);
+  await page.locator('.zb-dash__charts summary').click();
+  await weekly.waitFor();
+  await page.waitForFunction(() => {
+    const svg = document.querySelector('figure[aria-label="Timmar per vecka"] svg');
+    return Math.abs(Number(svg.getAttribute('viewBox').split(' ')[2]) - svg.getBoundingClientRect().width) <= 1;
+  });
+  await page.waitForFunction(() => localStorage.getItem('zb.charts') === 'open');
+  await page.reload();
+  await ready(page);
+  assert.equal(await weekly.isVisible(), true);
+  assert.deepEqual(app.errors, []);
+});
+
+test('räkenskapsåret: efter årsskiftet räknas förra årets månader med, och länkarna visar samma summor', async (t) => {
+  const mal = [GOALS_HEADER, [2027, 1000000, 40, '', 1000, '']];
+  const app = await open(t, { drive: 'connected', now: '2027-01-15T10:00:00Z', fiscal: ['2026-11-10', '2027-02-28'], sheets: moneySheets({ mal }) });
+  const { page } = app;
+  await forecastDone(page);
+  await moneyDone(page);
+  const label = '2026-11-10 – 2027-02-28';
+  // Samma fakturor och kostnader som 2026, plus förra årets kostnad på 800 kr: allt äldre hör till det första året.
+  assert.equal(await cardText(page, 'Kostnader räkenskapsåret'), `KOSTNADER RÄKENSKAPSÅRET 2 400,00 kr ${label} exkl. moms 1 rad behöver rättas`);
+  assert.match(await cardText(page, 'Resultat räkenskapsåret'), /7 600,00 kr .* Intäkter 10 000,00 kr · Kostnader 2 400,00 kr$/);
+  const forecast = await forecastText(page);
+  assert.ok(forecast.startsWith(`Prognos och mål ${label} Intäkter räkenskapsåret, prognos`), forecast);
+  assert.ok(forecast.includes('Debiterad preliminärskatt för 3 månader 3 000,00 kr.'), forecast);
+  assert.ok((await moneyText(page)).includes(`Bolagsskatt ${label}, uppskattad`));
+  const chart = page.getByRole('figure', { name: 'Intäkter och kostnader per månad, räkenskapsåret' });
+  const rows = await cells(chart.locator('table tbody tr'));
+  assert.deepEqual([rows[0][0], rows.at(-1)[0]], ['December 2025', 'Januari 2027']);
+
+  await card(page, 'Resultat räkenskapsåret').getByRole('link', { name: /Intäkter/ }).click();
+  await page.locator('.zb-invoices[data-state="ready"]').waitFor();
+  assert.equal(text(await page.locator('.zb-invoices__revenueline').innerText()), 'Intäkt exkl. moms till och med 2027-02-28: 10 000,00 kr');
+  await page.goBack();
+  await costsReady(page);
+  await card(page, 'Kostnader räkenskapsåret').locator('.zb-dash__cardlink').click();
+  await page.locator('.zb-exp__body[data-state="ok"]').waitFor();
+  assert.equal(ore(await page.locator('.zb-exp__sum', { hasText: 'Exkl. moms' }).locator('.zb-dash__value').innerText()), 240000);
+  assert.equal(await page.getByLabel('År').locator('option:checked').innerText(), 'Till och med 2027-02-28');
+  await page.getByLabel('Månad').selectOption('02');
+  await page.waitForFunction(() => location.hash === '#/kostnader?m=2027-02');
   assert.deepEqual(app.errors, []);
 });

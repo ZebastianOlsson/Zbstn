@@ -48,7 +48,8 @@ function drawAssignments(result, { entries, today }) {
 
 /**
  * Läser fliken Uppdrag och ritar avsnittet i holder. Sätter holder.dataset.assignments till 'loading', 'ok' eller
- * lägets status. Hållaren är dold när Drive inte är inställt eller anslutet. ctx = { entries, today, api, google }
+ * lägets status. Hållaren är dold när Drive inte är inställt eller anslutet. ctx = { entries, today, api, google, onResult? },
+ * där onResult får läget (till Att göra).
  */
 export async function assignmentsSection(holder, ctx) {
   const { api, google } = ctx;
@@ -67,6 +68,7 @@ export async function assignmentsSection(holder, ctx) {
     result = { status: 'failed' };
   }
   if (mine !== generation.get(holder) || !holder.isConnected) return;
+  ctx.onResult?.(result);
   if (result.status === 'not_configured' || result.status === 'not_connected') {
     holder.hidden = true;
     holder.replaceChildren();

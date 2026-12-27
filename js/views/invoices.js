@@ -1,6 +1,6 @@
 // Fakturorna: lista med status, belopp och förfallodatum, filter på status, kund, betalt år och intäkt i adressen.
 import { h, busy, showError, clearError, errorText } from '../ui.js';
-import { formatKronor, monthName } from '../core/format.js';
+import { formatKronor, monthName, parseIsoDate } from '../core/format.js';
 import { displayStatus, periodText, STATUS_LABEL } from '../core/invoice.js';
 import { filterInvoices } from '../invoiceData.js';
 import { missingInvoices, readDriveTargets, syncInvoices } from '../driveSave.js';
@@ -26,14 +26,16 @@ const YEAR = /^[0-9]{4}$/;
 const MONTH = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 
 /**
- * ctx = { api, google, navigate, params: { status?, kund?, betald?, fakturaar?, fakturamanad? }, today }
+ * ctx = { api, google, navigate, params: { status?, kund?, betald?, fakturaar?, fakturamanad?, fakturafran?, fakturatill? }, today }
  * betald=ÅÅÅÅ visar exakt de rader som kortet Betalt i år på Översikt räknar (countsAsPaidIn), med summan ovanför.
- * fakturaar=ÅÅÅÅ och fakturamanad=ÅÅÅÅ-MM (som vinner) visar exakt de rader som Översikt räknar som intäkt
+ * fakturaar=ÅÅÅÅ, fakturamanad=ÅÅÅÅ-MM och fakturatill=ÅÅÅÅ-MM-DD (med eller utan fakturafran, ett räkenskapsår) visar exakt de rader som Översikt räknar som intäkt
  * (countsAsRevenue), med summan exkl. moms ovanför. Då gäller varken status eller kund; byter ägaren någon av dem
  * lämnar hon det urvalet.
  */
 export async function render(el, { api, google, navigate, params, today }) {
-  const revenuePeriod = MONTH.test(params.fakturamanad ?? '') ? params.fakturamanad
+  const to = parseIsoDate(params.fakturatill ?? '');
+  const revenuePeriod = to !== null ? { from: parseIsoDate(params.fakturafran ?? '') ?? undefined, to }
+    : MONTH.test(params.fakturamanad ?? '') ? params.fakturamanad
     : YEAR.test(params.fakturaar ?? '') ? params.fakturaar : '';
   const paidYear = !revenuePeriod && YEAR.test(params.betald ?? '') ? params.betald : '';
   const special = Boolean(revenuePeriod || paidYear); // status och kund gäller inte
@@ -82,7 +84,7 @@ export async function render(el, { api, google, navigate, params, today }) {
   ].filter(Boolean));
   box.dataset.filter = `${status}|${kund}`;
   if (paidYear) box.dataset.paid = paidYear;
-  if (revenuePeriod) box.dataset.revenue = revenuePeriod;
+  if (revenuePeriod) box.dataset.revenue = typeof revenuePeriod === 'string' ? revenuePeriod : `${revenuePeriod.from ?? ''}/${revenuePeriod.to}`;
   box.dataset.state = 'ready';
   // Synkraden hämtas efter att tabellen ritats, så att listan inte väntar på den.
   addDriveLine(box, api, google);
@@ -135,8 +137,9 @@ async function addDriveLine(box, api, google) {
   });
 }
 
-/** '2026' eller 'december 2026'. */
-const periodName = (period) => (period.length === 4 ? period : `${monthName(Number(period.slice(5, 7)))} ${period.slice(0, 4)}`);
+/** '2026', 'december 2026', '2027-03-01 – 2028-02-29' eller 'till och med 2027-02-28'. */
+const periodName = (period) => (typeof period !== 'string' ? (period.from ? `${period.from} – ${period.to}` : `till och med ${period.to}`)
+  : period.length === 4 ? period : `${monthName(Number(period.slice(5, 7)))} ${period.slice(0, 4)}`);
 
 /** exVat: en kolumn med beloppet exkl. moms, som intäktens summa bygger på. */
 // Långa rubriker får brytas före "datum", så att kolumnen inte blir bredare än datumen under.

@@ -1,4 +1,5 @@
 // Prognos, mål och beläggning för året. Rena funktioner: inget DOM och ingen fetch.
+import { dateInPeriod, fiscalYearOf, wholeMonths } from './fiscalYear.js';
 import { readTable } from './sheetTable.js';
 import { kronorToOre } from './expenses.js';
 import { resultForYear } from './result.js';
@@ -94,9 +95,10 @@ function recentMinutesPerDay(entries, today) {
   return days === 0 ? 0 : divRound(pricedMinutes, days);
 }
 
-export function yearForecast({ entries, invoices, expenseRows, goal, today }) {
-  const year = Number(today.slice(0, 4));
-  const yearEntries = entries.filter((e) => e.date.startsWith(`${year}-`) && e.date <= today);
+/** fiscalYear är räkenskapsåret som today ligger i. Utan det gäller kalenderåret. */
+export function yearForecast({ entries, invoices, expenseRows, goal, today, fiscalYear = fiscalYearOf(null, today) }) {
+  const year = fiscalYear.endYear;
+  const yearEntries = entries.filter((e) => dateInPeriod(e.date, fiscalYear) && e.date <= today);
 
   const valueOf = (list) => sum(toInvoice(list.map((e) => ({ ...e, state: 'unbilled', rateOre: e.rateOre ?? 0 }))), (row) => row.amountOre);
   const workedOre = valueOf(yearEntries);
@@ -108,17 +110,18 @@ export function yearForecast({ entries, invoices, expenseRows, goal, today }) {
 
   const hasGoalHours = goal?.weekMinutes !== null && goal?.weekMinutes !== undefined;
   const minutesPerDay = hasGoalHours ? divRound(goal.weekMinutes, 5) : recentMinutesPerDay(entries, today);
-  const days = Math.max(0, workdays(addDays(today, 1), `${year}-12-31`) - (goal?.daysOffLeft ?? 0));
+  const days = Math.max(0, workdays(addDays(today, 1), fiscalYear.to) - (goal?.daysOffLeft ?? 0));
   const reason = rateOre === null ? 'no_rate' : minutesPerDay === 0 ? 'no_hours' : 'ok';
   const restOre = reason === 'ok' ? divRound(days * minutesPerDay * rateOre, 60) : 0;
 
-  const { costOre } = resultForYear(invoices, expenseRows, String(year));
+  const { costOre } = resultForYear(invoices, expenseRows, fiscalYear);
   const revenueOre = workedOre + restOre;
   const resultOre = revenueOre - costOre;
   const taxOre = divRound(Math.max(0, resultOre) * CORPORATE_TAX_PERMILLE, 1000);
 
   const goalRevenueOre = goal?.revenueOre ?? null;
-  const prelimYearOre = goal?.prelimMonthOre === null || goal?.prelimMonthOre === undefined ? null : 12 * goal.prelimMonthOre;
+  const prelimMonths = wholeMonths(fiscalYear);
+  const prelimYearOre = goal?.prelimMonthOre === null || goal?.prelimMonthOre === undefined ? null : prelimMonths * goal.prelimMonthOre;
   return {
     year,
     workedOre,
@@ -130,14 +133,14 @@ export function yearForecast({ entries, invoices, expenseRows, goal, today }) {
     costOre,
     resultOre,
     taxOre,
+    prelimMonths,
     prelimYearOre,
     prelimDiffOre: prelimYearOre === null ? null : taxOre - prelimYearOre,
   };
 }
 
-export function occupancy({ entries, today, goal }) {
-  const year = today.slice(0, 4);
-  const soFar = entries.filter((e) => e.date.startsWith(`${year}-`) && e.date <= today);
+export function occupancy({ entries, today, goal, fiscalYear = fiscalYearOf(null, today) }) {
+  const soFar = entries.filter((e) => dateInPeriod(e.date, fiscalYear) && e.date <= today);
   const start = soFar.length === 0 ? null : soFar.reduce((min, e) => (e.date < min ? e.date : min), soFar[0].date);
   const workedMinutes = sum(soFar, (e) => e.minutes);
   const possibleMinutes = start === null ? 0 : workdays(start, today) * MINUTES_PER_WORKDAY;

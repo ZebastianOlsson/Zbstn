@@ -806,6 +806,13 @@ a { color: var(--zb-green); }
 .zb-dash > h1 { margin: 0; }
 .zb-dash__loading { margin: 0; color: var(--zb-text-muted); }
 .zb-dash__diary { margin: 0; }
+.zb-dash__todorows { display: grid; gap: 0.6rem; list-style: none; padding: 0; }
+.zb-dash__todoitem { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; row-gap: 0.1rem; align-items: baseline; }
+.zb-dash__todomain { justify-self: start; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.zb-dash__todomain.zb-dash__date--overdue { padding: 0 0.5rem; }
+.zb-dash__charts > summary { cursor: pointer; }
+.zb-dash__charts > summary:focus-visible { outline: 2px solid var(--zb-green); outline-offset: 3px; }
+.zb-dash__chartslist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; margin-top: 1rem; }
 .zb-dash__diary a { font-weight: 500; }
 .zb-dash .zb-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .zb-dash__retry { padding: 0.5em 1em; }
@@ -843,6 +850,7 @@ a { color: var(--zb-green); }
 .zb-dash__costs { display: grid; min-width: 0; }
 .zb-dash__drive { padding: 1rem 1.25rem; }
 .zb-dash__drive > p { margin: 0; }
+.zb-dash__drive > * + p { margin-top: 0.75rem; }
 .zb-dash__parts { display: block; }
 .zb-dash__parts a { font-weight: 500; }
 
@@ -969,6 +977,7 @@ a { color: var(--zb-green); }
   .zb-dash__actions a { display: inline-block; padding: 0.2rem 0; }
 
   .zb-dash { gap: 1.5rem; }
+  .zb-dash__todoitem { grid-template-columns: minmax(0, 1fr); }
   .zb-dash__sub,
   .zb-dash__extra { font-size: var(--zb-size-label); }
   .zb-dash__chartcard { padding: 0.75rem 0.75rem 0.5rem; }

@@ -20,7 +20,7 @@ const STATUS_GROUPS = {
  * Rader från invoice_list som passar filtret. status 'all' eller okänt värde tar med alla, och customerId
  * (tal eller text) tomt eller null tar med alla kunder. paidYear (ÅÅÅÅ) tar bara med det som räknas in i Betalt i
  * år (countsAsPaidIn); tomt eller null tar med alla. revenuePeriod (ÅÅÅÅ eller ÅÅÅÅ-MM) tar exakt med det som
- * räknas som intäkt i perioden (countsAsRevenue), och då gäller varken status eller kund. Ordningen behålls.
+ * räknas som intäkt i perioden (countsAsRevenue; 'ÅÅÅÅ', 'ÅÅÅÅ-MM' eller { from?, to }), och då gäller varken status eller kund. Ordningen behålls.
  * @param {object[]} rows
  * @param {{ status?: string, customerId?: number|string|null, paidYear?: string|null, revenuePeriod?: string|null }} filter
  * @param {string} today ÅÅÅÅ-MM-DD, för förfallna

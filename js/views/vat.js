@@ -1,10 +1,12 @@
-// Moms: rutorna i momsdeklarationen för ett kalenderår, och en tabell per månad. Siffrorna räknas i core/vat.js.
+// Moms: rutorna i momsdeklarationen för ett kalenderår (eller räkenskapsår, när det är inställt), och en tabell per månad. Siffrorna räknas i core/vat.js.
 // Fakturorna kommer från databasen och ritas först. Kostnaderna läses från Drive efteråt, och utan dem visas
 // aldrig ruta 21, 22, 30, 48 eller 49 (driveState säger i stället vad som saknas).
 import { h, busy } from '../ui.js';
 import { formatKronor, monthName } from '../core/format.js';
 import { vatReport } from '../core/vat.js';
 import { loadExpenses } from '../expenseData.js';
+import { readFiscalSetting } from '../fiscalData.js';
+import { fiscalYearOf, fiscalYearsUntil } from '../core/fiscalYear.js';
 import { driveState } from './driveState.js';
 
 const YEAR = /^[0-9]{4}$/;
@@ -14,13 +16,27 @@ const INVOICE_SELECT = 'select=id,status,invoice_date,amount_ex_vat_ore,vat_ore&
 
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** ctx = { api, google, navigate, params: { ar? }, today } */
+/** ctx = { api, google, navigate, params: { ar? }, today }. ar är året, eller året som räkenskapsåret slutar i. */
 export async function render(el, ctx) {
   const { api, google, navigate, params, today } = ctx;
-  const year = YEAR.test(params.ar ?? '') ? params.ar : today.slice(0, 4);
-  const invoicesHref = `#/fakturor?fakturaar=${year}`;
-  const costsHref = `#/kostnader?ar=${year}`;
-  const fixHref = `#/kostnader?ar=${year}&visa=att-ratta`;
+  // Sätts om när räkenskapsåret är läst (usePeriod), innan något ritas.
+  let year = YEAR.test(params.ar ?? '') ? params.ar : today.slice(0, 4);
+  let period = fiscalYearOf(null, `${year}-12-31`);
+  let fiscalSetting = null;
+  let invoicesHref = `#/fakturor?fakturaar=${year}`;
+  let costsHref = `#/kostnader?ar=${year}`;
+
+  /** Räkenskapsåret som slutar i ar, annars det innevarande. */
+  function usePeriod(setting) {
+    if (setting === null) return;
+    fiscalSetting = setting;
+    const wanted = YEAR.test(params.ar ?? '') ? Number(params.ar) : null;
+    period = fiscalYearsUntil(setting, `${wanted ?? 1}-12-31`).find((fy) => fy.endYear === wanted) ?? fiscalYearOf(setting, today);
+    year = String(period.endYear);
+    const from = period.first ? '' : period.start;
+    invoicesHref = `#/fakturor?${from ? `fakturafran=${from}&` : ''}fakturatill=${period.to}`;
+    costsHref = `#/kostnader?${from ? `fran=${from}&` : ''}till=${period.to}`;
+  }
 
   const yearSelect = h('select', { id: 'moms-ar', name: 'ar', onchange: () => navigate(`#/moms?ar=${yearSelect.value}`) });
   const reload = h('button', { type: 'button', class: 'zb-btn zb-btn--ghost', hidden: true, onclick: () => busy(reload, readCosts, 'Läser…') }, 'Läs om från Drive');
@@ -33,6 +49,13 @@ export async function render(el, ctx) {
   fillYears([]);
 
   function fillYears(dates) {
+    if (fiscalSetting !== null) {
+      const last = dates.reduce((max, d) => (typeof d === 'string' && d > max ? d : max), today > period.to ? today : period.to);
+      yearSelect.replaceChildren(...fiscalYearsUntil(fiscalSetting, last).reverse()
+        .map((fy) => h('option', { value: String(fy.endYear) }, fy.label)));
+      yearSelect.value = year;
+      return;
+    }
     const years = new Set([year, today.slice(0, 4)]);
     for (const date of dates) if (typeof date === 'string' && YEAR.test(date.slice(0, 4))) years.add(date.slice(0, 4));
     yearSelect.replaceChildren(...[...years].sort().reverse().map((y) => h('option', { value: y }, y)));
@@ -41,7 +64,9 @@ export async function render(el, ctx) {
 
   let invoices;
   try {
-    invoices = await api.selectAll('invoice_list', INVOICE_SELECT);
+    let fiscal;
+    [invoices, fiscal] = await Promise.all([api.selectAll('invoice_list', INVOICE_SELECT), readFiscalSetting(api)]);
+    usePeriod(fiscal.setting);
   } catch (err) {
     if (!root.isConnected) return;
     root.dataset.state = 'error';
@@ -85,7 +110,7 @@ export async function render(el, ctx) {
       h('div', { class: 'zb-dash__tablewrap' }, h('table', { class: 'zb-dash__table zb-exp__table zb-vat__months' },
         h('thead', {}, h('tr', {}, head.map((text, i) => h('th', { scope: 'col', class: i > 0 ? 'zb-num' : null }, text)))),
         h('tbody', {}, report.months.map((m) => h('tr', {},
-          h('th', { scope: 'row', 'data-label': 'Månad' }, capitalize(monthName(Number(m.month.slice(5, 7))))),
+          h('th', { scope: 'row', 'data-label': 'Månad' }, `${capitalize(monthName(Number(m.month.slice(5, 7))))}${period.calendar ? '' : ` ${m.month.slice(0, 4)}`}`),
           h('td', { class: 'zb-num', 'data-label': 'Utgående moms' }, formatKronor(m.outOre)),
           h('td', { class: 'zb-num', 'data-label': 'Ingående moms' }, formatKronor(m.inOre)),
           h('td', { class: 'zb-num', 'data-label': 'Netto' }, formatKronor(m.netOre))))))));
@@ -93,13 +118,13 @@ export async function render(el, ctx) {
 
   /** Hela sidan. rows är null och driveBox ett element när kostnaderna inte är lästa (lästa: rows, ingen driveBox). */
   function draw(rows, driveBox) {
-    const report = vatReport(invoices, rows, year);
+    const report = vatReport(invoices, rows, period);
     const skipped = report.skipped ?? 0;
     body.replaceChildren(...[
       h('section', { class: 'zb-dash__section', 'aria-labelledby': 'zb-vat-rutor' },
-        h('h2', { class: 'zb-h3', id: 'zb-vat-rutor' }, `Momsdeklaration ${year}`), boxes(report)),
+        h('h2', { class: 'zb-h3', id: 'zb-vat-rutor' }, `Momsdeklaration ${period.label}`), boxes(report)),
       skipped > 0 ? h('p', { class: 'zb-body zb-exp__count zb-vat__skipped' },
-        h('a', { href: fixHref }, `${skipped} ${skipped === 1 ? 'kostnadsrad räknas' : 'kostnadsrader räknas'} inte – se Att rätta`)) : null,
+        h('a', { href: `${costsHref}&visa=att-ratta` }, `${skipped} ${skipped === 1 ? 'kostnadsrad räknas' : 'kostnadsrader räknas'} inte – se Att rätta`)) : null,
       driveBox ?? monthsTable(report),
       h('p', { class: 'zb-small zb-vat__footer' }, FOOTER)].filter(Boolean));
   }

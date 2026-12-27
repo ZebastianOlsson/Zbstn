@@ -20,8 +20,8 @@ test('huvudfallet: moms och bolagsskatt dras av saldot', () => {
     balances: [{ row: 2, date: '2026-12-01', ore: 30_000_000 }],
     taxPayments: [pay('preliminarskatt', 2026, 500_000)],
   });
-  assert.deepEqual(m.vat, [{ year: 2026, owedOre: 2_500_000, paidOre: 0, remainingOre: 2_500_000 }]);
-  assert.deepEqual(m.tax, [{ year: 2026, resultOre: 10_000_000, estimatedOre: 2_060_000, paidOre: 500_000, remainingOre: 1_560_000 }]);
+  assert.deepEqual(m.vat, [{ year: 2026, label: '2026', owedOre: 2_500_000, paidOre: 0, remainingOre: 2_500_000 }]);
+  assert.deepEqual(m.tax, [{ year: 2026, label: '2026', resultOre: 10_000_000, estimatedOre: 2_060_000, paidOre: 500_000, remainingOre: 1_560_000 }]);
   assert.equal(m.freeOre, 25_940_000);
   assert.equal(m.stale, false);
   assert.deepEqual(m.balance, { date: '2026-12-01', ore: 30_000_000 });

@@ -100,7 +100,7 @@ Exempel:
 Fliken **Skatt** har skatter du redan har betalat, så att de dras av från det som återstår att betala.
 
 - Rubrikerna **Datum**, **Belopp**, **Avser** och **År** står på första raden.
-- **Avser** är `Moms`, `Preliminärskatt` eller `Bolagsskatt`. Stora och små bokstäver spelar ingen roll. **År** är det beskattningsår betalningen gäller, fyra siffror.
+- **Avser** är `Moms`, `Preliminärskatt` eller `Bolagsskatt`. Stora och små bokstäver spelar ingen roll. **År** är det beskattningsår betalningen gäller, fyra siffror. Med brutet räkenskapsår är det året som räkenskapsåret slutar i.
 - Belopp och datum skrivs som i fliken Kostnader. Beloppet får inte vara 0. Skriv betalningar som positiva belopp. Ett negativt belopp betyder att pengar kom tillbaka.
 - Skriv in momsbetalningar för alla tidigare år. Skriv inte skatter i fliken Kostnader, då räknas de två gånger.
 - När det finns ett saldo räknas bara betalningar med datum till och med saldots datum. Betalningar som är senare räknas först när du skriver in ett nytt saldo, och appen säger det på en rad.
@@ -160,7 +160,7 @@ Exempel:
 
 ## Fliken Mål
 
-Översikt visar **Prognos och mål** för innevarande år, och använder fliken **Mål** i samma kalkylark för dina mål. Appen skriver aldrig i arket. Rubrikerna står på första raden. Bara **År** krävs, och övriga kolumner får saknas: då räknas värdet som inte ifyllt. Raden för innevarande år används (finns flera rader för samma år gäller den sista).
+Översikt visar **Prognos och mål** för innevarande år, och använder fliken **Mål** i samma kalkylark för dina mål. Appen skriver aldrig i arket. Rubrikerna står på första raden. Bara **År** krävs, och övriga kolumner får saknas: då räknas värdet som inte ifyllt. Raden för innevarande år används (finns flera rader för samma år gäller den sista). Med räkenskapsår under Inställningar är **År** det år som räkenskapsåret slutar i, och målet gäller hela räkenskapsåret.
 
 | Rubrik | Krävs | Innehåll |
 | --- | --- | --- |

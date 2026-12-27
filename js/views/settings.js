@@ -9,6 +9,9 @@ import { backupFileName, localDateOf } from '../core/backup.js';
 import { backupJson, readDriveTargets, saveBackupToDrive } from '../driveSave.js';
 import { parseDriveId } from '../core/expenses.js';
 import { GoogleError } from '../google.js';
+import { parseIsoDate, todayIso } from '../core/format.js';
+import { fiscalYearError, fiscalYearOf } from '../core/fiscalYear.js';
+import { readFiscalSetting } from '../fiscalData.js';
 
 export const BACKUP_DONE_EVENT = 'zb:backup-done';
 
@@ -46,6 +49,7 @@ const DRIVE_NOT_INSTALLED = 'Kör supabase/03_drive.sql i Supabase för att kunn
 const SPARA_NOT_INSTALLED = 'Kör supabase/04_drive_spara.sql i Supabase för att kunna spara i Drive.';
 const NOT_API_KEY = 'Det ser inte ut som en API-nyckel.';
 const NEED_API_KEY = 'Lägg in API-nyckeln först.';
+const FISCAL_NOT_INSTALLED = 'Kör supabase/05_rakenskapsar.sql i Supabase för att kunna ställa in räkenskapsåret.';
 const API_KEY_FORMAT = /^[A-Za-z0-9_-]{20,100}$/;
 // Mapparna i kortet Google Drive: raden, kolumnerna i company_settings och texten när mappen är vald.
 const FOLDER_KINDS = [
@@ -77,7 +81,7 @@ const backupText = (lastBackupAt) => (lastBackupAt ? `Senaste kopian: ${localDat
 /** ctx = { api, google, setLeaveGuard, today } */
 export async function render(el, { api, google, setLeaveGuard, today }) {
   el.replaceChildren(h('h1', { class: 'zb-h2' }, 'Inställningar'));
-  const [[settings], numbered, driveIds, targets] = await Promise.all([
+  const [[settings], numbered, driveIds, targets, fiscal] = await Promise.all([
     api.selectAll('company_settings', `select=${COLUMNS.join(',')}&order=owner_id`),
     api.select('invoices', 'select=id&number=not.is.null&limit=1'),
     api.select('company_settings', `select=${DRIVE_COLUMNS.join(',')}`).then(
@@ -87,6 +91,7 @@ export async function render(el, { api, google, setLeaveGuard, today }) {
         return null;
       }),
     readDriveTargets(api),
+    readFiscalSetting(api),
   ]);
   const values = settings ?? {};
   // Varje kort lägger till en funktion som svarar true när kortet har osparade ändringar.
@@ -100,6 +105,7 @@ export async function render(el, { api, google, setLeaveGuard, today }) {
     card('installningar-betalning', 'Betalning', 'Så betalar kunden. Fyll i clearing- och kontonummer, bankgiro eller IBAN och BIC.',
       payment, number),
     rateCard(api, unsaved, values.default_hourly_rate_ore ?? null),
+    fiscalCard(api, unsaved, fiscal, today),
     driveCard(api, google, unsaved, driveIds, targets, backup.setFolder),
     backup.el);
   setLeaveGuard(() => unsaved.some((isUnsaved) => isUnsaved()));
@@ -260,6 +266,52 @@ function rateCard(api, unsaved, savedRate) {
   status);
   unsaved.push(() => input.value.trim() !== savedText);
   return form;
+}
+
+const fiscalText = (setting, today) => {
+  if (setting === null) return 'Appen räknar med kalenderår.';
+  const now = fiscalYearOf(setting, today);
+  return `Räkenskapsåret nu: ${now.start} – ${now.to}. Nästa börjar dagen efter och är tolv månader.`;
+};
+
+/** Räkenskapsår: det första årets start och slut. Tomma fält betyder kalenderår. */
+function fiscalCard(api, unsaved, { installed, setting }, today = todayIso()) {
+  const intro = 'Översikt och Moms räknar per räkenskapsår. Skriv det första årets start och slut. '
+    + 'Lämna båda tomma för kalenderår.';
+  if (!installed) {
+    return card('installningar-rakenskapsar', 'Räkenskapsår', intro, h('p', { class: 'zb-body zb-settings__note' }, FISCAL_NOT_INSTALLED));
+  }
+  let saved = [setting?.start ?? '', setting?.end ?? ''];
+  const dateInput = (name, value) => h('input', { type: 'date', id: `installningar-${name}`, name, value });
+  const inputs = [dateInput('first_fiscal_year_start', saved[0]), dateInput('first_fiscal_year_end', saved[1])];
+  const button = h('button', { type: 'submit', class: 'zb-btn zb-btn--primary' }, 'Spara räkenskapsår');
+  const now = h('p', { class: 'zb-body zb-settings__note' }, fiscalText(setting, today));
+  const status = h('p', { class: 'zb-body zb-settings__status', role: 'status' });
+  const form = h('form', { class: 'zb-form', novalidate: true, onsubmit: async (event) => {
+    event.preventDefault();
+    clearError(form);
+    status.textContent = '';
+    // Ett halvt ifyllt datum är tomt i value men ogiltigt i fältet.
+    const [start, end] = inputs.map((input) => (input.validity.badInput ? '' : parseIsoDate(input.value)));
+    const error = fiscalYearError(start, end);
+    if (error !== null) return void showError(form, error);
+    try {
+      await busy(button, () => api.upsert('company_settings', { first_fiscal_year_start: start, first_fiscal_year_end: end }));
+    } catch (err) {
+      return void showError(form, errorText(err)); // datumen ligger kvar i fälten
+    }
+    saved = [start ?? '', end ?? ''];
+    now.textContent = fiscalText(start === null ? null : { start, end }, today);
+    status.textContent = 'Räkenskapsåret är sparat.';
+  } },
+  h('div', { class: 'zb-settings__fields' },
+    h('div', { class: 'zb-field' }, h('label', { for: inputs[0].id }, 'Första räkenskapsåret börjar'), inputs[0]),
+    h('div', { class: 'zb-field' }, h('label', { for: inputs[1].id }, 'Första räkenskapsåret slutar'), inputs[1])),
+  now,
+  h('div', { class: 'zb-form__actions' }, button),
+  status);
+  unsaved.push(() => inputs.some((input, i) => input.value !== saved[i] || input.validity.badInput));
+  return card('installningar-rakenskapsar', 'Räkenskapsår', intro, form);
 }
 
 /**

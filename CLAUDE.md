@@ -16,10 +16,10 @@ All UI ska följa den grafiska profilen i BRAND.md (färger, typsnitt, logga, to
 ## Filer
 - `index.html`, `config.js`, `css/` (`tokens.css` är profilen), `fonts/`, `vendor/`.
 - `js/` – `app.js` (rutter), `api.js`, `ui.js`, `timeData.js`, `invoiceData.js`; `js/core/` ren logik; `js/views/` sidorna; `js/pdf/` fakturans PDF.
-- `supabase/` – numrerade SQL-filer (`01_grund.sql`, `02_fakturering.sql`).
+- `supabase/` – numrerade SQL-filer (`01_grund.sql` till `05_rakenskapsar.sql`).
 - `tests/core` (logik), `tests/ui` (Playwright mot låtsad Supabase), `tests/db` (Postgres 16), `tests/vectors` (delade testfall).
 
 ## Arbetsflöde
-1. Ändra. Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/`, som tål att köras flera gånger och aldrig tar bort data. Kör `02_fakturering.sql` igen efter varje körning av `01_grund.sql`.
+1. Ändra. Nya databasändringar läggs i en ny numrerad SQL-fil i `supabase/`, som tål att köras flera gånger och aldrig tar bort data. Kör alla senare filer igen, i nummerordning, efter varje körning av `01_grund.sql`.
 2. Testa: `npm test` och `npm run test:db` ska vara gröna (databastesterna kräver lokal Postgres 16, se README).
 3. Committa med ett kort meddelande på svenska och pusha till `main` (`git push origin HEAD:main`). Inga pull requests. Den lokala pre-commit-kontrollen får aldrig kringgås.

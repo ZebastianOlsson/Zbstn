@@ -2,9 +2,11 @@
 // och räknas i core/companyMoney.js. Avsnittet ritas bara när Kostnader gick att läsa, med samma rader.
 // Prognos och mål läser fliken Mål och räknar i core/forecast.js. Kommande datum läses från fliken Bolagskalender (core/companyCalendar.js) och beror inte på kostnaderna.
 import { h } from '../ui.js';
+import { fiscalYearOf } from '../core/fiscalYear.js';
 import { formatKronor, formatHours } from '../core/format.js';
 import { companyMoney } from '../core/companyMoney.js';
 import { upcoming, daysText } from '../core/companyCalendar.js';
+import { SOON_DAYS } from '../core/todo.js';
 import { yearForecast, occupancy, goalForYear } from '../core/forecast.js';
 import { loadMoneyTabs, loadCalendar, loadGoals, BALANCE_TAB, TAX_TAB, CALENDAR_TAB, GOALS_TAB } from '../companyData.js';
 import { driveState } from './driveState.js';
@@ -31,18 +33,18 @@ const moneyProblems = (result) => problemList([
   ...result.tax.problems.map((p) => ({ tab: TAX_TAB, ...p })),
 ]);
 
-function drawMoney({ invoices, expenseRows, today }, result) {
+function drawMoney({ invoices, expenseRows, today, fiscalSetting }, result) {
   const money = companyMoney({
-    invoices, expenseRows, today, balances: result.balance.rows, taxPayments: result.tax.rows,
+    invoices, expenseRows, today, fiscalSetting, balances: result.balance.rows, taxPayments: result.tax.rows,
   });
   const parts = [];
   if (money.balance !== null) parts.push(row(`Saldo på företagskontot ${money.balance.date}`, money.balance.ore));
   for (const v of money.vat) {
     parts.push(h('li', { class: 'zb-dash__moneyrow' },
-      h('a', { class: 'zb-dash__moneylabel', href: `#/moms?ar=${v.year}` }, `Moms ${v.year} att betala`),
+      h('a', { class: 'zb-dash__moneylabel', href: `#/moms?ar=${v.year}` }, `Moms ${v.label} att betala`),
       h('span', { class: 'zb-dash__moneyamount' }, formatKronor(-v.remainingOre))));
   }
-  for (const x of money.tax) parts.push(row(`Bolagsskatt ${x.year}, uppskattad`, -x.remainingOre, taxSub(x)));
+  for (const x of money.tax) parts.push(row(`Bolagsskatt ${x.label}, uppskattad`, -x.remainingOre, taxSub(x)));
   return [
     money.freeOre === null ? null : h('p', { class: 'zb-dash__moneytotal' },
       h('span', { class: 'zb-body zb-dash__moneytotallabel' }, 'Fritt att använda'),
@@ -60,7 +62,7 @@ function drawMoney({ invoices, expenseRows, today }, result) {
 /**
  * Läser Saldo och Skatt och ritar avsnittet i holder. Sätter holder.dataset.money till 'loading', 'ok' eller lägets
  * status. invoices och expenseRows är de som Översikt redan har, så att kvittomappen inte listas igen.
- * ctx = { invoices, expenseRows, today, api, google }
+ * ctx = { invoices, expenseRows, today, fiscalSetting, api, google }
  */
 export async function moneySection(holder, ctx) {
   const { api, google, today } = ctx;
@@ -98,7 +100,6 @@ export async function moneySection(holder, ctx) {
 }
 
 const CAL_TITLE_ID = 'zb-dash-kommande-datum';
-const SOON_DAYS = 14; // så nära eller närmare får datumet varningsstil
 const CAL_MISSING_TAB = 'Skapa fliken Bolagskalender i kalkylarket med rubrikerna Datum och Vad.';
 const calendarGeneration = new WeakMap(); // en äldre läsning får inte skriva över en nyare i samma hållare
 
@@ -123,7 +124,7 @@ function drawCalendar(result, today) {
 /**
  * Läser Bolagskalender och ritar Kommande datum i holder. Sätter holder.dataset.calendar till 'loading', 'ok' eller
  * lägets status. Hållaren är dold tills det finns något att visa: inte inställt och inte anslutet ger ingen ruta
- * (kostnadsrutan säger redan vad som saknas). ctx = { today, api, google }
+ * (kostnadsrutan säger redan vad som saknas). ctx = { today, api, google, onResult? }, där onResult får läget (till Att göra)
  */
 export async function calendarSection(holder, ctx) {
   const { api, google, today } = ctx;
@@ -138,6 +139,7 @@ export async function calendarSection(holder, ctx) {
     result = { status: 'failed' };
   }
   if (mine !== calendarGeneration.get(holder) || !holder.isConnected) return;
+  ctx.onResult?.(result);
   if (result.status === 'not_configured' || result.status === 'not_connected') {
     holder.hidden = true;
     holder.replaceChildren();
@@ -176,8 +178,8 @@ const amountRow = (label, value, sub = null, negative = false) => h('li', { clas
   h('span', { class: `zb-dash__moneyamount${negative ? ' zb-dash__value--negative' : ''}` }, value),
   sub === null ? null : h('span', { class: 'zb-small zb-dash__sub zb-dash__moneysub' }, sub));
 
-function restSub(rest) {
-  if (rest.reason === 'no_rate') return 'Ingen tid med pris i år, så resten av året räknas inte.';
+function restSub(rest, inYear) {
+  if (rest.reason === 'no_rate') return `Ingen tid med pris ${inYear}, så resten av året räknas inte.`;
   if (rest.reason === 'no_hours') return 'Ingen tid de senaste 4 veckorna och inget mål för timmar per vecka, så resten av året räknas inte.';
   return `${rest.days} arbetsdagar × ${formatHours(rest.minutesPerDay)}`
     + (rest.hoursFrom === 'recent' ? ' (snitt de senaste 4 veckorna)' : '')
@@ -186,26 +188,28 @@ function restSub(rest) {
 
 function drawForecast(ctx, goal) {
   const { entries, invoices, expenseRows, today } = ctx;
-  const f = yearForecast({ entries, invoices, expenseRows, goal, today });
-  const o = occupancy({ entries, today, goal });
+  const fiscalYear = fiscalYearOf(ctx.fiscalSetting, today);
+  const inYear = fiscalYear.calendar ? 'i år' : 'räkenskapsåret';
+  const f = yearForecast({ entries, invoices, expenseRows, goal, today, fiscalYear });
+  const o = occupancy({ entries, today, goal, fiscalYear });
   const diffText = f.prelimDiffOre === 0 ? 'Prognosen är lika stor.'
     : `Prognosen är ${formatKronor(Math.abs(f.prelimDiffOre))} ${f.prelimDiffOre > 0 ? 'högre' : 'lägre'} än så.`;
   const taxSubText = '20,6 % av resultatet.' + (f.prelimYearOre === null ? ''
-    : ` Debiterad preliminärskatt för året ${formatKronor(f.prelimYearOre)}. ${diffText}`);
+    : ` Debiterad preliminärskatt för ${f.prelimMonths === 12 ? 'året' : `${f.prelimMonths} månader`} ${formatKronor(f.prelimYearOre)}. ${diffText}`);
   const occupancyRow = o.start === null
-    ? h('li', { class: 'zb-dash__moneyrow' }, h('span', { class: 'zb-dash__moneylabel' }, 'Ingen tid i år ännu.'))
-    : amountRow('Beläggning i år', o.percent === null ? '' : `${o.percent} %`,
+    ? h('li', { class: 'zb-dash__moneyrow' }, h('span', { class: 'zb-dash__moneylabel' }, fiscalYear.calendar ? 'Ingen tid i år ännu.' : 'Ingen tid det här räkenskapsåret ännu.'))
+    : amountRow(`Beläggning ${inYear}`, o.percent === null ? '' : `${o.percent} %`,
       `${formatHours(o.workedMinutes)} av ${formatHours(o.possibleMinutes)} möjliga sedan ${o.start}, 8 h per arbetsdag`);
   return [
     h('p', { class: 'zb-dash__moneytotal' },
-      h('span', { class: 'zb-body zb-dash__moneytotallabel' }, 'Intäkter i år, prognos'),
+      h('span', { class: 'zb-body zb-dash__moneytotallabel' }, `Intäkter ${inYear}, prognos`),
       h('span', { class: 'zb-dash__value' }, formatKronor(f.revenueOre))),
     f.goalRevenueOre === null ? null : h('p', { class: 'zb-body' }, `Mål ${formatKronor(f.goalRevenueOre)}, ${f.goalPercent} %`),
     h('ul', { class: 'zb-dash__moneyrows' }, [
       amountRow('Arbetat hittills', formatKronor(f.workedOre),
         f.notInvoicedOre > 0 ? `varav inte fakturerat ${formatKronor(f.notInvoicedOre)}` : null),
-      amountRow('Resten av året', formatKronor(f.rest.ore), restSub(f.rest)),
-      amountRow('Kostnader i år', formatKronor(-f.costOre)),
+      amountRow('Resten av året', formatKronor(f.rest.ore), restSub(f.rest, inYear)),
+      amountRow(`Kostnader ${inYear}`, formatKronor(-f.costOre)),
       amountRow('Resultat, prognos', formatKronor(f.resultOre), null, f.resultOre < 0),
       amountRow('Bolagsskatt, prognos', formatKronor(f.taxOre), taxSubText),
       occupancyRow,
@@ -218,14 +222,15 @@ function drawForecast(ctx, goal) {
 /**
  * Läser fliken Mål och ritar Prognos och mål i holder. Sätter holder.dataset.forecast till 'loading' eller 'ok' och
  * holder.dataset.goals till målläget (ok, missing_tab, missing_headers, error, not_connected, ... eller failed).
- * Prognosen ritas i alla lägen; bara läget ok ger ett mål. ctx = { entries, invoices, expenseRows, today, api, google }
+ * Prognosen ritas i alla lägen; bara läget ok ger ett mål. ctx = { entries, invoices, expenseRows, today, fiscalSetting, api, google }
  */
 export async function forecastSection(holder, ctx) {
   const { api, google, today } = ctx;
-  const year = Number(today.slice(0, 4));
+  const fiscalYear = fiscalYearOf(ctx.fiscalSetting, today);
+  const year = fiscalYear.endYear; // raden i fliken Mål
   const mine = (forecastGeneration.get(holder) ?? 0) + 1;
   forecastGeneration.set(holder, mine);
-  const title = () => h('h2', { class: 'zb-h3', id: FC_TITLE_ID }, `Prognos och mål ${year}`);
+  const title = () => h('h2', { class: 'zb-h3', id: FC_TITLE_ID }, `Prognos och mål ${fiscalYear.label}`);
   holder.hidden = false;
   holder.dataset.forecast = 'loading';
   delete holder.dataset.goals;

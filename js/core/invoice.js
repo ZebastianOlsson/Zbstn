@@ -1,6 +1,7 @@
 // Fakturabelopp (heltal i öre), texter och status. Rena funktioner utan beroenden till webbläsaren.
 import { divRound } from './math.js';
 import { addDays, lastDayOfMonth, monthName, parseIsoDate } from './format.js';
+import { dateInPeriod } from './fiscalYear.js';
 
 export const VAT_RATE_PERCENT = 25;
 
@@ -90,7 +91,7 @@ export function billingLabel(invoiceStatus) {
 }
 
 // Intäkt = utfärdade och betalda fakturor samt kreditfakturor (negativa belopp) på fakturadatum.
-// `period` är 'ÅÅÅÅ' eller 'ÅÅÅÅ-MM'. Utkast ingår aldrig.
+// `period` är 'ÅÅÅÅ', 'ÅÅÅÅ-MM' eller { from?, to } (dateInPeriod). Utkast ingår aldrig.
 export function countsAsRevenue(inv, period) {
-  return inv.status !== 'draft' && typeof inv.invoice_date === 'string' && inv.invoice_date.startsWith(period);
+  return inv.status !== 'draft' && dateInPeriod(inv.invoice_date, period);
 }

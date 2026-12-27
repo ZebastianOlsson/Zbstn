@@ -1,5 +1,6 @@
 // Kostnader från arkets flik Kostnader: tolkning, kontroller, kvittomatchning och summor.
 // Pengar är heltal i öre. Inget här läser från nätet eller webbläsaren.
+import { dateInPeriod } from './fiscalYear.js';
 import { divRound } from './math.js';
 import { parseKronor, parseIsoDate, serialDateToIso } from './format.js';
 
@@ -272,10 +273,12 @@ export function isCounted(row) {
   return !row.flags.some((code) => FLAG_TEXT[code]?.severity === 'error');
 }
 
-export function inPeriod(row, { month, year, category } = {}) {
-  if ((month || year) && row.date === null) return false;
+/** range = { from?, to } är ett datumintervall, t.ex. ett räkenskapsår. */
+export function inPeriod(row, { month, year, range, category } = {}) {
+  if ((month || year || range) && row.date === null) return false;
   if (month && !row.date.startsWith(month)) return false;
   if (year && !row.date.startsWith(year)) return false;
+  if (range && !dateInPeriod(row.date, range)) return false;
   return !category || row.category === category;
 }
 

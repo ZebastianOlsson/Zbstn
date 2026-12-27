@@ -4,6 +4,7 @@ import { readTable, parseSheetDate } from './sheetTable.js';
 import { vatReport } from './vat.js';
 import { resultForYear } from './result.js';
 import { divRound } from './math.js';
+import { fiscalYearsUntil } from './fiscalYear.js';
 
 export const CORPORATE_TAX_PERMILLE = 206; // 20,6 % bolagsskatt
 export const BALANCE_HEADERS = ['Datum', 'Saldo'];
@@ -69,7 +70,11 @@ function daysBetween(a, b) {
 
 const sumOre = (items) => items.reduce((total, item) => total + item.ore, 0);
 
-export function companyMoney({ invoices, expenseRows, balances, taxPayments, today }) {
+/** En skattebetalning hör till räkenskapsåret som slutar i År. Det första räkenskapsåret tar också med äldre år. */
+const paidFor = (payment, fy) => (fy.first ? payment.year <= fy.endYear : payment.year === fy.endYear);
+
+/** fiscalSetting = { start, end } för det första räkenskapsåret, eller null för kalenderår. */
+export function companyMoney({ invoices, expenseRows, balances, taxPayments, today, fiscalSetting = null }) {
   const currentYear = Number(today.slice(0, 4));
 
   // Senaste saldot som inte ligger efter idag; vid lika datum gäller raden längst ned.
@@ -94,22 +99,23 @@ export function companyMoney({ invoices, expenseRows, balances, taxPayments, tod
   const counted = (p) => balance === null || p.date <= balance.date;
   const paymentsAfterBalance = balance !== null && taxPayments.some((p) => p.date > balance.date);
 
+  const fiscalYears = fiscalYearsUntil(fiscalSetting, today, firstYear);
   const vat = [];
-  for (let year = firstYear; year <= currentYear; year += 1) {
-    const owedOre = vatReport(invoices, expenseRows, String(year)).box49;
+  for (const fy of fiscalYears) {
+    const owedOre = vatReport(invoices, expenseRows, fy).box49;
     if (owedOre <= 0) continue;
-    const paidOre = sumOre(taxPayments.filter((p) => counted(p) && p.kind === 'moms' && p.year === year));
+    const paidOre = sumOre(taxPayments.filter((p) => counted(p) && p.kind === 'moms' && paidFor(p, fy)));
     const remainingOre = owedOre - paidOre;
-    if (remainingOre > 0) vat.push({ year, owedOre, paidOre, remainingOre });
+    if (remainingOre > 0) vat.push({ year: fy.endYear, label: fy.label, owedOre, paidOre, remainingOre });
   }
 
   const tax = [];
-  for (let year = currentYear - 1; year <= currentYear; year += 1) {
-    const { resultOre } = resultForYear(invoices, expenseRows, String(year));
+  for (const fy of (fiscalSetting === null ? fiscalYearsUntil(null, today, currentYear - 1) : fiscalYears.slice(-2))) {
+    const { resultOre } = resultForYear(invoices, expenseRows, fy);
     const estimatedOre = divRound(Math.max(0, resultOre) * CORPORATE_TAX_PERMILLE, 1000);
-    const paidOre = sumOre(taxPayments.filter((p) => counted(p) && p.kind !== 'moms' && p.year === year));
+    const paidOre = sumOre(taxPayments.filter((p) => counted(p) && p.kind !== 'moms' && paidFor(p, fy)));
     const remainingOre = Math.max(0, estimatedOre - paidOre);
-    if (remainingOre > 0) tax.push({ year, resultOre, estimatedOre, paidOre, remainingOre });
+    if (remainingOre > 0) tax.push({ year: fy.endYear, label: fy.label, resultOre, estimatedOre, paidOre, remainingOre });
   }
 
   const freeOre = balance === null

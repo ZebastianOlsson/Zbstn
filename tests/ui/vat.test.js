@@ -34,7 +34,7 @@ const COSTS = [
 ];
 
 async function open(t, {
-  hash = '#/moms', invoices = INVOICES, values = COSTS, connected = true, configured = true, sheets, width,
+  hash = '#/moms', invoices = INVOICES, values = COSTS, connected = true, configured = true, sheets, width, fiscal = null,
 } = {}) {
   const app = await openApp({
     hash, now: NOW,
@@ -44,6 +44,10 @@ async function open(t, {
       {
         path: /^\/rest\/v1\/company_settings\?select=google_sheet_id,receipts_folder_id$/,
         reply: () => ({ json: [configured ? { google_sheet_id: SHEET_ID, receipts_folder_id: FOLDER_ID } : {}] }),
+      },
+      {
+        path: /^\/rest\/v1\/company_settings\?select=first_fiscal_year_start,first_fiscal_year_end$/,
+        reply: () => ({ json: fiscal ? [{ first_fiscal_year_start: fiscal[0], first_fiscal_year_end: fiscal[1] }] : [] }),
       },
     ],
   });
@@ -218,4 +222,21 @@ test('moms: när fakturorna inte går att hämta finns Försök igen, och den l�
   await page.getByRole('button', { name: 'Försök igen' }).click();
   await box(page, '05').waitFor();
   assert.equal(await boxText(page, '05'), 'Ruta 05 Momspliktig försäljning 13 000,00 kr');
+});
+
+test('moms: med räkenskapsår gäller rutorna, länkarna och årsvalet räkenskapsåret', async (t) => {
+  const { page, errors } = await open(t, { fiscal: ['2026-06-16', '2026-11-30'] });
+  await settled(page);
+  // Idag är 2026-12-07: det andra räkenskapsåret, utan fakturor och kostnader.
+  assert.equal(await page.getByRole('heading', { name: 'Momsdeklaration 2026-12-01 – 2027-11-30' }).count(), 1);
+  assert.equal(await href(page, '05'), '#/fakturor?fakturafran=2026-12-01&fakturatill=2027-11-30');
+  assert.deepEqual(await page.getByLabel('År').locator('option').allInnerTexts(), ['2026-12-01 – 2027-11-30', '2026-06-16 – 2026-11-30']);
+  await page.getByLabel('År').selectOption('2026');
+  await page.getByRole('heading', { name: 'Momsdeklaration 2026-06-16 – 2026-11-30' }).waitFor();
+  await settled(page);
+  // Alla äldre fakturor hör till det första året: 13 000 kr och 2025 års 2 000 kr.
+  assert.equal(await boxText(page, '05'), 'Ruta 05 Momspliktig försäljning 15 000,00 kr');
+  assert.equal(await href(page, '48'), '#/kostnader?till=2026-11-30');
+  assert.equal(clean(await page.locator('.zb-vat__months tbody th').first().innerText()), 'April 2025');
+  assert.deepEqual(errors, []);
 });
