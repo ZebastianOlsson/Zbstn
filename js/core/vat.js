@@ -53,3 +53,20 @@ export function vatReport(invoices, rows, year) {
     months,
   };
 }
+
+/**
+ * Rutorna i momsdeklarationens ordning, för ett underlag där kostnaderna är lästa: { box, label, ore, optional }. optional är
+ * rutorna för utländska köp, som bara behöver visas när de inte är 0. Ruta 49 är alltid positiv, och texten säger åt vilket håll.
+ */
+export function vatBoxes(report) {
+  const refund = report.box49 < 0;
+  return [
+    { box: '05', label: 'Momspliktig försäljning', ore: report.box05, optional: false },
+    { box: '10', label: 'Utgående moms 25 %', ore: report.box10, optional: false },
+    { box: '21', label: 'Tjänster köpta från annat EU-land', ore: report.box21, optional: true },
+    { box: '22', label: 'Tjänster köpta från land utanför EU', ore: report.box22, optional: true },
+    { box: '30', label: 'Utgående moms på tjänsteköp från utlandet', ore: report.box30, optional: true },
+    { box: '48', label: 'Ingående moms att dra av', ore: report.box48, optional: false },
+    { box: '49', label: refund ? 'Moms att få tillbaka' : 'Moms att betala', ore: refund ? -report.box49 : report.box49, optional: false },
+  ];
+}

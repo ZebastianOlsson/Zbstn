@@ -3,7 +3,7 @@
 // aldrig ruta 21, 22, 30, 48 eller 49 (driveState säger i stället vad som saknas).
 import { h, busy } from '../ui.js';
 import { formatKronor, monthName } from '../core/format.js';
-import { vatReport } from '../core/vat.js';
+import { vatBoxes, vatReport } from '../core/vat.js';
 import { loadExpenses } from '../expenseData.js';
 import { readFiscalSetting } from '../fiscalData.js';
 import { fiscalYearOf, fiscalYearsUntil } from '../core/fiscalYear.js';
@@ -85,18 +85,11 @@ export async function render(el, ctx) {
     h('td', { class: 'zb-num', 'data-label': 'Belopp' }, link ? h('a', { href: link }, formatKronor(ore)) : formatKronor(ore)));
 
   function boxes(report) {
-    const rows = [
-      boxRow('05', 'Momspliktig försäljning', report.box05, invoicesHref),
-      boxRow('10', 'Utgående moms 25 %', report.box10, invoicesHref),
-    ];
-    if (report.box48 !== null) { // bara när kostnaderna är lästa är de andra rutorna räknade
-      if (report.box21 !== 0) rows.push(boxRow('21', 'Tjänster köpta från annat EU-land', report.box21, costsHref));
-      if (report.box22 !== 0) rows.push(boxRow('22', 'Tjänster köpta från land utanför EU', report.box22, costsHref));
-      if (report.box30 !== 0) rows.push(boxRow('30', 'Utgående moms på tjänsteköp från utlandet', report.box30, costsHref));
-      rows.push(boxRow('48', 'Ingående moms att dra av', report.box48, costsHref));
-      const refund = report.box49 < 0;
-      rows.push(boxRow('49', refund ? 'Moms att få tillbaka' : 'Moms att betala', refund ? -report.box49 : report.box49, null));
-    }
+    const hrefs = { '05': invoicesHref, 10: invoicesHref, 49: null };
+    const rows = vatBoxes(report)
+      .filter((b) => ['05', '10'].includes(b.box) || report.box48 !== null) // utan kostnaderna är de andra rutorna inte räknade
+      .filter((b) => !b.optional || b.ore !== 0)
+      .map((b) => boxRow(b.box, b.label, b.ore, hrefs[b.box] === undefined ? costsHref : hrefs[b.box]));
     return h('div', { class: 'zb-dash__tablewrap' }, h('table', { class: 'zb-dash__table zb-exp__table zb-vat__boxes' },
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Ruta'), h('th', { scope: 'col' }, 'Beskrivning'), h('th', { scope: 'col', class: 'zb-num' }, 'Belopp'))),
       h('tbody', {}, rows)));

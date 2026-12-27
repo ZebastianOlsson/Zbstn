@@ -482,3 +482,20 @@ test('pickFolder: skript som inte går att ladda ger unreachable, och nästa fö
   assert.equal(await google.pickFolder(API_KEY), null);
   assert.equal(loads, 2);
 });
+
+// ---- createFolder ----
+
+test('createFolder: skapar en mapp i den valda mappen', async () => {
+  const { google, calls } = setup({ handler: () => json(200, { id: 'N3wFolder_Id-01234' }) });
+  assert.deepEqual(await google.createFolder(FOLDER, 'Underlag'), { id: 'N3wFolder_Id-01234' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://www.googleapis.com/drive/v3/files?fields=id');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.Authorization, 'Bearer test-google-token');
+  assert.deepEqual(JSON.parse(calls[0].body), { name: 'Underlag', mimeType: FOLDER_TYPE, parents: [FOLDER] });
+});
+
+test('createFolder: samma fel som en uppladdning', async () => {
+  const { google } = setup({ handler: () => json(404, {}) });
+  await assert.rejects(google.createFolder(FOLDER, 'Underlag'), { code: 'folder_missing' });
+});

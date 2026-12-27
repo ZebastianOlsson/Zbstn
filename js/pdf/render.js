@@ -20,15 +20,15 @@ const RULE_GREY = 0.55;
 const LIGHT_RULE_GREY = 0.85;
 const WATERMARK_GREY = 0.9;
 
-const PAGE_WIDTH = 595.28; // A4 i punkter
+export const PAGE_WIDTH = 595.28; // A4 i punkter
 const PAGE_HEIGHT = 841.89;
-const MARGIN = 40;
-const CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN;
+export const MARGIN = 40;
+export const CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN;
 const PAGE_NUMBER_BASELINE = MARGIN + 4;
 const CONTENT_BOTTOM = MARGIN + 30;
 
-const BODY = 9.5;
-const BODY_LEADING = 14;
+export const BODY = 9.5;
+export const BODY_LEADING = 14;
 const SMALL = 8;
 const SMALL_LEADING = 11.5;
 const LABEL = 8;
@@ -56,7 +56,17 @@ function hexColor(PDFLib, hex) {
  *   semibold: Uint8Array|ArrayBuffer, heading: Uint8Array|ArrayBuffer } }} deps
  * @returns {Promise<Uint8Array>}
  */
-export async function renderInvoicePdf(doc, { PDFLib, fontkit, fonts }) {
+export async function renderInvoicePdf(doc, deps) {
+  const layout = await createLayout(doc, doc.invoiceDate, deps);
+  drawFirstPage(layout, doc);
+  if (doc.specification && doc.specification.length > 0) drawSpecification(layout, doc.specification);
+  layout.drawPageNumbers();
+
+  return layout.pdf.save();
+}
+
+/** Ett nytt dokument med typsnitt, metadata och första sidan. isoDate (ÅÅÅÅ-MM-DD) blir dokumentets datum, så att samma indata ger samma bytes. */
+export async function createLayout(doc, isoDate, { PDFLib, fontkit, fonts }) {
   const pdf = await PDFLib.PDFDocument.create({ updateMetadata: false });
   pdf.registerFontkit(fontkit);
   const font = {};
@@ -70,7 +80,7 @@ export async function renderInvoicePdf(doc, { PDFLib, fontkit, fonts }) {
     metrics.set(font[key], { ascent: face.ascent / face.unitsPerEm, descent: -face.descent / face.unitsPerEm });
   }
 
-  const date = new Date(`${doc.invoiceDate}T00:00:00Z`);
+  const date = new Date(`${isoDate}T00:00:00Z`);
   pdf.setTitle(doc.pdfTitle);
   pdf.setProducer('Zbstn');
   pdf.setCreator('Zbstn');
@@ -80,11 +90,7 @@ export async function renderInvoicePdf(doc, { PDFLib, fontkit, fonts }) {
 
   const layout = new Layout(PDFLib, pdf, font, metrics, doc);
   layout.newPage();
-  drawFirstPage(layout, doc);
-  if (doc.specification && doc.specification.length > 0) drawSpecification(layout, doc.specification);
-  layout.drawPageNumbers();
-
-  return pdf.save();
+  return layout;
 }
 
 // ---------------------------------------------------------------------------
@@ -368,13 +374,15 @@ function drawFirstPage(layout, doc) {
     layout.space(18);
     layout.paragraph(doc.note);
   }
-  if (doc.footer) {
-    layout.space(22);
-    layout.ensure(SMALL_LEADING + 8);
-    layout.rule(layout.y, LIGHT_RULE_GREY);
-    layout.space(6);
-    layout.paragraph(doc.footer, { size: SMALL, leading: SMALL_LEADING, color: layout.gray(LABEL_GREY) });
-  }
+  if (doc.footer) drawFooter(layout, doc.footer);
+}
+
+export function drawFooter(layout, text) {
+  layout.space(22);
+  layout.ensure(SMALL_LEADING + 8);
+  layout.rule(layout.y, LIGHT_RULE_GREY);
+  layout.space(6);
+  layout.paragraph(text, { size: SMALL, leading: SMALL_LEADING, color: layout.gray(LABEL_GREY) });
 }
 
 // Säljare och köpare sida vid sida. Varje kolumn radbryts för sig och raderna flödar parvis.
@@ -401,7 +409,7 @@ function drawParties(layout, doc) {
 }
 
 // Etikett och värde rad för rad.
-function drawHeaderFields(layout, header) {
+export function drawHeaderFields(layout, header) {
   const labelWidth = 130;
   const valueX = MARGIN + labelWidth + COLUMN_GAP;
   const valueWidth = CONTENT_WIDTH - labelWidth - COLUMN_GAP;

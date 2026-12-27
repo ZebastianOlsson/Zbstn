@@ -5,6 +5,8 @@ import { displayStatus, lineAmount, invoiceTotals, countsAsRevenue } from './cor
 import { buildInvoiceDocument } from './core/invoiceDocument.js';
 import { countsAsPaidIn } from './core/dashboard.js';
 
+export { pdfFileName } from './core/invoiceFile.js';
+
 export const PDF_BUCKET = 'fakturor';
 const NOT_FOUND = 'Fakturan finns inte.';
 
@@ -32,12 +34,6 @@ export function filterInvoices(rows, { status = 'all', customerId = null, paidYe
   return rows.filter((r) => (statuses === null || statuses.includes(displayStatus(r, today)))
     && (customer === null || String(r.customer_id) === customer)
     && (!paidYear || countsAsPaidIn(r, paidYear)));
-}
-
-/** Namnet på den nedladdade filen: Faktura-7.pdf, Kreditfaktura-8.pdf eller Utkast-12.pdf. */
-export function pdfFileName(invoice) {
-  if (invoice.status === 'draft') return `Utkast-${invoice.id}.pdf`;
-  return `${invoice.is_credit_note ? 'Kreditfaktura' : 'Faktura'}-${invoice.number}.pdf`;
 }
 
 /**

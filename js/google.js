@@ -333,6 +333,26 @@ export function createGoogle({
     throw uploadError(response.status, result);
   }
 
+  /** Skapar en ny mapp i folderId och svarar med { id }. En mapp med samma namn lämnas orörd (Drive tillåter två). */
+  async function createFolder(folderId, name) {
+    const token = validToken();
+    if (!token) throw new GoogleError('not_connected');
+    let response;
+    try {
+      response = await fetch(`${DRIVE_FILES_URL}?fields=id`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token.accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, mimeType: FOLDER_TYPE, parents: [folderId] }),
+      });
+    } catch (err) {
+      console.error('Google gick inte att nå', err);
+      throw new GoogleError('unreachable');
+    }
+    const result = await response.json().catch(() => null);
+    if (response.ok && typeof result?.id === 'string') return { id: result.id };
+    throw uploadError(response.status, result);
+  }
+
   /** Laddar Picker-skriptet en gång. Misslyckas laddningen görs ett nytt försök nästa gång. */
   function loadPickerOnce() {
     pickerLoading ??= Promise.resolve().then(loadPicker).then(
@@ -384,5 +404,5 @@ export function createGoogle({
     return loadPickerOnce().then((loaded) => showPicker(loaded, token.accessToken, apiKey));
   }
 
-  return { isConfigured, isConnected, preload, connect, disconnect, readSheet, listFolderTree, createFile, pickFolder };
+  return { isConfigured, isConnected, preload, connect, disconnect, readSheet, listFolderTree, createFile, createFolder, pickFolder };
 }

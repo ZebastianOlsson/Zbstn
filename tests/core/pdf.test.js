@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { buildInvoiceDocument } from '../../js/core/invoiceDocument.js';
 import { renderInvoicePdf, FONT_FILES } from '../../js/pdf/render.js';
+import { renderSummaryPdf } from '../../js/pdf/summary.js';
 import { issuedInput, draftInput, creditInput } from './invoiceFixtures.js';
 
 const require = createRequire(import.meta.url);
@@ -336,4 +337,28 @@ test('rubriken Specifikation står aldrig ensam på en sida', async () => {
       }
     }
   }
+});
+
+test('sammanfattningen i underlaget: rubriker, belopp och det som ska kontrolleras, och långa listor bryts över sidor', async () => {
+  const doc = {
+    title: 'Underlag', pdfTitle: 'Underlag 2026-11-01 – 2026-12-31', date: '2026-12-20',
+    header: [['Bolag', 'Exempelbolaget AB'], ['Period', '2026-11-01 – 2026-12-31']],
+    sections: [
+      { heading: 'Resultat', rows: [['Fakturerat exkl. moms', '13 000,00 kr'], ['Resultat före skatt', '11 600,00 kr']], total: true },
+      { heading: 'Kostnader per kategori', rows: Array.from({ length: 60 }, (_, i) => [`Kategori ${i + 1}`, '100,00 kr']) },
+    ],
+    checks: ['1 kostnad saknar kvitto.'],
+    contents: ['Fakturor.csv'],
+    footer: 'Räknat av appen.',
+  };
+  const bytes = await renderSummaryPdf(doc, { PDFLib, fontkit, fonts });
+  const path = join(dir, `${++fileCounter}.pdf`);
+  writeFileSync(path, bytes);
+  assert.ok(pageCount(path) >= 2);
+  const text = pdfText(path);
+  for (const part of ['Underlag', 'Exempelbolaget AB', '13 000,00 kr', 'Kategori 60', 'Att kontrollera', '1 kostnad saknar kvitto.', 'Fakturor.csv', 'Sida 2 av']) {
+    assert.ok(text.includes(part), part);
+  }
+  const { width, words } = wordBoxes(path)[0];
+  assert.ok(words.every((w) => w.x0 >= 39 && w.x1 <= width - 39));
 });

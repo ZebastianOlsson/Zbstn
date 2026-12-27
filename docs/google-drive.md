@@ -201,6 +201,19 @@ Gör så här en gång:
 
 När det är gjort sparas varje faktura i fakturamappen när du utfärdar eller krediterar den, så länge Drive är anslutet. Saknas några fakturor i Drive visas en rad **Synka till Drive** högst upp på sidan Fakturor. Säkerhetskopian sparar du med **Spara i Drive** under Säkerhetskopia i Inställningar.
 
+## Underlag till redovisningen
+
+Sidan **Underlag** samlar en period i en ny mapp i Drive. Den använder samma API-nyckel som fakturamappen, så det behövs ingen ny inställning hos Google.
+
+1. Välj period: ett räkenskapsår eller **Egen period**. Sidan visar summorna och det som är bra att rätta eller känna till först.
+2. Välj mappen som underlaget ska läggas i. Webbläsaren kommer ihåg den.
+3. Välj **Skapa underlag i Drive**. Appen skapar en ny mapp med `Sammanfattning.pdf`, `Fakturor.csv`, `Kostnader.csv`, `Moms.csv` och undermappen `Fakturor` med fakturorna som PDF. Varje gång blir det en ny mapp, och äldre underlag ändras inte.
+
+- Fakturor räknas på fakturadatum, och utkast ingår aldrig. Kostnadsrader med fel räknas inte, men står sist i `Kostnader.csv` med **Nej** i kolumnen Räknas.
+- Kvittona kopieras inte, eftersom appen bara får läsa deras namn. `Kostnader.csv` länkar till dem. Dela därför även kvittomappen med den som ska öppna länkarna.
+- Appen delar inte mappen med någon. Det gör du själv i Drive.
+- Bryts det halvvägs står det hur många filer som sparades, med en länk till mappen. Ta bort den i Drive och skapa underlaget igen.
+
 ## Om något inte fungerar
 
 - **"Google nekade åtkomst"**: välj **Koppla från** och sedan **Anslut Drive**, och godkänn alla tre behörigheterna (kryssa i alla rutor om Google frågar per behörighet). Kontrollera att ditt konto finns bland testanvändarna.
