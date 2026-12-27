@@ -1,0 +1,36 @@
+# Håller Supabase-projektet igång: gratisprojekt pausas när databasen används för lite under en vecka.
+# Anropar zb_ping (supabase/06_ping.sql) med adressen och den publika nyckeln ur config.js. Inga hemligheter behövs.
+name: Håll Supabase igång
+
+on:
+  schedule:
+    - cron: '23 */4 * * *' # var fjärde timme (UTC)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/hall-igang.yml, supabase/06_ping.sql]
+
+permissions:
+  contents: read
+  actions: write # bara för det sista steget
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Anropa databasen
+        run: |
+          url=$(sed -n 's/^ *supabaseUrl: "\([^"]*\)".*/\1/p' config.js)
+          key=$(sed -n 's/^ *supabasePublishableKey: "\([^"]*\)".*/\1/p' config.js)
+          test -n "$url" && test -n "$key"
+          curl --fail-with-body --silent --show-error --max-time 30 --retry 5 --retry-delay 20 --retry-all-errors \
+            -H "apikey: $key" "$url/rest/v1/rpc/zb_ping"
+      # GitHub stänger av scheman i publika repon efter 60 dagar utan ändringar. Att slå på schemat igen ska skjuta upp det.
+      - name: Håll schemat påslaget
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/hall-igang.yml/enable"

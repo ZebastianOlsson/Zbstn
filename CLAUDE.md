@@ -16,7 +16,7 @@ All UI ska följa den grafiska profilen i BRAND.md (färger, typsnitt, logga, to
 ## Filer
 - `index.html`, `config.js`, `css/` (`tokens.css` är profilen), `fonts/`, `vendor/`.
 - `js/` – `app.js` (rutter), `api.js`, `ui.js`, `timeData.js`, `invoiceData.js`, `handoverDrive.js`; `js/core/` ren logik; `js/views/` sidorna; `js/pdf/` fakturans PDF.
-- `supabase/` – numrerade SQL-filer (`01_grund.sql` till `05_rakenskapsar.sql`).
+- `supabase/` – numrerade SQL-filer (`01_grund.sql` till `06_ping.sql`). `.github/workflows/hall-igang.yml` anropar `zb_ping` så att projektet inte pausas.
 - `tests/core` (logik), `tests/ui` (Playwright mot låtsad Supabase), `tests/db` (Postgres 16), `tests/vectors` (delade testfall).
 
 ## Arbetsflöde
