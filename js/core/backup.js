@@ -7,7 +7,7 @@ import { todayIso, parseIsoDate, addDays } from './format.js';
  * med databasens rättigheter, inte via appen.
  */
 export const BACKUP_TABLES = ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries',
-  'invoices', 'invoice_lines', 'invoice_specification', 'invoice_drive_files'];
+  'invoices', 'invoice_lines', 'invoice_specification', 'invoice_drive_files', 'company_tasks'];
 
 const DUE_AFTER_DAYS = 30;
 

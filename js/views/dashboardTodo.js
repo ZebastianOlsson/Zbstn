@@ -29,8 +29,11 @@ const dateItem = (r) => item('date', r.link === null ? r.what : h('a', { href: r
 const assignmentItem = (a) => item('assignment',
   `Förläng eller ersätt uppdraget ${a.what === '' ? a.customer : `${a.customer} · ${a.what}`}`, `slutar ${a.end}, ${daysText(a.daysLeft)}`);
 
-/** Rutan och funktionerna som fyller på den. result är läget från loadCalendar och loadAssignments. */
-export function todoSection({ entries, invoices, today }) {
+/**
+ * Rutan och funktionerna som fyller på den. result är läget från loadCalendar och loadAssignments. timeline är
+ * uppgifterna från tidslinjen (timelineTodo), som då ersätter datumen från kalendern, eller null.
+ */
+export function todoSection({ entries, invoices, today, timeline = null }) {
   const fromDatabase = databaseTodo({ entries, invoices, today });
   let calendar = null;
   let assignments = null;
@@ -41,6 +44,7 @@ export function todoSection({ entries, invoices, today }) {
   function draw() {
     const items = [
       ...overdueItems(fromDatabase.overdue),
+      ...(timeline ?? []).map(dateItem),
       ...(calendar?.status === 'ok' ? calendarTodo(calendar.rows, today).map(dateItem) : []),
       ...fromDatabase.billing.map(billingItem),
       ...(assignments?.status === 'ok' ? assignmentTodo(assignments.rows, entries, today).map(assignmentItem) : []),
@@ -49,6 +53,7 @@ export function todoSection({ entries, invoices, today }) {
     const unread = [calendar, assignments].some((r) => r !== null && r.status !== 'ok' && r.status !== 'not_configured');
     card.replaceChildren(...[
       items.length > 0 ? h('ul', { class: 'zb-dash__todorows' }, items) : h('p', { class: 'zb-body' }, 'Inget att göra just nu.'),
+      timeline === null ? null : h('p', { class: 'zb-small zb-dash__sub' }, h('a', { href: '#/tidslinje' }, 'Visa tidslinjen')),
       unread ? h('p', { class: 'zb-small zb-dash__sub' }, NOT_READ) : null,
     ].filter(Boolean));
   }

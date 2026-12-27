@@ -153,7 +153,7 @@ test('säkerhetskopian innehåller alla tabeller och alla sidor', async (t) => {
   assert.equal(file.version, 1);
   assert.equal(file.created_at, NOW_ISO);
   assert.deepEqual(Object.keys(file.tables), ['company_settings', 'customers', 'projects', 'import_batches', 'time_entries',
-    'invoices', 'invoice_lines', 'invoice_specification', 'invoice_drive_files']);
+    'invoices', 'invoice_lines', 'invoice_specification', 'invoice_drive_files', 'company_tasks']);
   assert.equal(file.tables.time_entries.length, 1003);
   assert.equal(file.tables.customers.length, 1);
   await backupCard(page).getByText('Senaste kopian: 2026-12-03').waitFor();

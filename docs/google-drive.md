@@ -116,7 +116,7 @@ Exempel:
 
 ## Fliken Bolagskalender
 
-Översikt visar **Kommande datum** från fliken **Bolagskalender** i samma kalkylark: det som ska göras och när, till exempel en momsdeklaration eller ett möte med redovisningskonsulten. Appen skriver aldrig i arket.
+Sidan Tidslinje kan hämta datum från fliken **Bolagskalender** i samma kalkylark med knappen **Hämta från Bolagskalender**. Så snart det finns egna uppgifter i tidslinjen gäller de, och ändringar i fliken syns inte förrän de hämtas. Så länge tidslinjen är tom visar Översikt i stället **Kommande datum** direkt från fliken: det som ska göras och när, till exempel en momsdeklaration eller ett möte med redovisningskonsulten. Appen skriver aldrig i arket.
 
 - Rubrikerna **Datum** och **Vad** krävs och står på första raden. **Klar**, **Länk** och **Anteckning** är valfria.
 - Datum kan vara ett datum i arket eller text som 2026-12-23.

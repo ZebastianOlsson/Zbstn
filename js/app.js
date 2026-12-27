@@ -19,6 +19,7 @@ const SIGNED_OUT_REASON = 'Du har loggats ut. Logga in igen för att fortsätta.
  */
 export const routes = {
   '/': () => import('./views/dashboard.js'),
+  '/tidslinje': () => import('./views/timeline.js'),
   '/tid': () => import('./views/time.js'),
   '/tid/import': () => import('./views/import.js'),
   '/fakturor': () => import('./views/invoices.js'),
@@ -37,6 +38,7 @@ export const routes = {
  */
 const NAV = [
   { hash: '#/', label: 'Översikt' },
+  { hash: '#/tidslinje', label: 'Tidslinje', more: true },
   { hash: '#/tid', label: 'Tid' },
   { hash: '#/tid/import', label: 'Import', more: true },
   { hash: '#/fakturor', label: 'Fakturor' },

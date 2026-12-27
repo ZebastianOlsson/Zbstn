@@ -7,6 +7,8 @@ import { dashboardCards, toInvoice, weeklyHours, monthlyHours, perCustomer } fro
 import { previousMonth } from '../core/invoice.js';
 import { resultByMonth, resultCards } from '../core/result.js';
 import { loadDashboard } from '../dashboardData.js';
+import { loadTasks } from '../taskData.js';
+import { ownTasks, timelineTodo } from '../core/timeline.js';
 import { loadExpenses } from '../expenseData.js';
 import { loadDiary } from '../diaryData.js';
 import { barChart } from './charts.js';
@@ -25,8 +27,8 @@ const COSTS = { key: 'costs', label: 'Kostnader', cssVar: '--zb-chart-costs' };
 const RESULT_CHART = 'Intäkter och kostnader per månad i år';
 const RESULT_CHART_FISCAL = 'Intäkter och kostnader per månad, räkenskapsåret';
 const CHARTS_KEY = 'zb.charts'; // 'open' när ägaren har fällt ut diagrammen
-const CONNECT_TEXT = 'Drive är inte anslutet, så det här visas inte: kostnader och resultat, Pengar i bolaget, Prognos och mål, '
-  + 'Kommande datum och Uppdrag. Anslutningen gäller ungefär en timme i taget.';
+const connectTextFor = (hasTimeline) => 'Drive är inte anslutet, så det här visas inte: kostnader och resultat, Pengar i bolaget, '
+  + `${hasTimeline ? 'Prognos och mål' : 'Prognos och mål, Kommande datum'} och Uppdrag. Anslutningen gäller ungefär en timme i taget.`;
 const EXPIRED = new Set(['not_connected', 'expired', 'denied', 'popup']); // Drive behöver anslutas igen
 const ALSO_MISSING = 'Pengar i bolaget och Prognos och mål visas inte heller, eftersom de räknar med kostnaderna.';
 const READING = 'Läser kostnader från Drive…';
@@ -54,7 +56,10 @@ export async function render(el, { api, google, today }) {
     root.replaceChildren(heading(), h('p', { class: 'zb-body zb-dash__loading', role: 'status' }, 'Hämtar tid och fakturor…'));
     let data;
     try {
-      data = await loadDashboard(api);
+      const [base, { rows: taskRows }] = await Promise.all([loadDashboard(api), loadTasks(api)]);
+      // Finns det egna uppgifter i tidslinjen ersätter de fliken Bolagskalender.
+      const timeline = ownTasks(taskRows).length === 0 ? null : timelineTodo(taskRows, base.fiscalSetting, today);
+      data = { ...base, timeline };
     } catch (err) {
       if (!root.isConnected) return;
       root.replaceChildren(heading());
@@ -67,7 +72,7 @@ export async function render(el, { api, google, today }) {
     const holders = draw(root, data, today);
     const shared = { entries: data.entries, today, api, google };
     const readCompany = () => {
-      calendarSection(holders.calendar, { ...shared, onResult: holders.todo.setCalendar })
+      if (data.timeline === null) calendarSection(holders.calendar, { ...shared, onResult: holders.todo.setCalendar })
         .catch((err) => console.error('Kalendern gick inte att visa', err));
       assignmentsSection(holders.assignments, { ...shared, onResult: holders.todo.setAssignments })
         .catch((err) => console.error('Uppdragen gick inte att visa', err));
@@ -146,12 +151,13 @@ export async function render(el, { api, google, today }) {
         readCompany();
         return readCosts(holders, data, readCompany);
       };
-      const box = (alert, connectText, note = null) => h('div', { class: 'zb-card zb-dash__drive' },
-        driveState(result, { google, reload, connectText, alert }), note === null ? null : h('p', { class: 'zb-small zb-dash__sub' }, note));
+      const connectText = connectTextFor(data.timeline !== null);
+      const box = (alert, message, note = null) => h('div', { class: 'zb-card zb-dash__drive' },
+        driveState(result, { google, reload, connectText: message, alert }), note === null ? null : h('p', { class: 'zb-small zb-dash__sub' }, note));
       // Rutan säger vad som saknas på sidan, så att avsnitten inte försvinner utan förklaring.
       const note = result.status === 'not_connected' || result.status === 'not_configured' ? null
-        : result.status === 'error' && EXPIRED.has(result.error.code) ? CONNECT_TEXT : ALSO_MISSING;
-      costs.replaceChildren(box(true, CONNECT_TEXT, note));
+        : result.status === 'error' && EXPIRED.has(result.error.code) ? connectText : ALSO_MISSING;
+      costs.replaceChildren(box(true, connectText, note));
       chart.replaceChildren(box(false, 'Anslut Drive för att se kostnader och resultat.')); // samma läge en gång till, utan att läsas upp igen
     }
     root.dataset.costs = result.status;
@@ -210,7 +216,7 @@ function drawCosts({ costs, chart }, invoices, rows, today, fiscalYear) {
 }
 
 /** Ritar databasens del. Svarar med platserna där kostnaderna och resultatdiagrammet ritas när Drive lästs. */
-function draw(root, { entries, invoices, fiscalSetting }, today) {
+function draw(root, { entries, invoices, fiscalSetting, timeline }, today) {
   const month = today.slice(0, 7);
   const year = today.slice(0, 4);
   const c = dashboardCards(entries, invoices, today);
@@ -257,7 +263,7 @@ function draw(root, { entries, invoices, fiscalSetting }, today) {
   const weeklyHolder = h('div', { class: 'zb-dash__chart' });
   const monthlyHolder = h('div', { class: 'zb-dash__chart' });
   const customers = perCustomer(entries, invoices, today);
-  const todo = todoSection({ entries, invoices, today });
+  const todo = todoSection({ entries, invoices, today, timeline });
   const holders = {
     todo,
     costs: h('div', { class: 'zb-dash__costs', role: 'region', 'aria-label': 'Kostnader och resultat' }),
